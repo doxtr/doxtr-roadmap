@@ -23,6 +23,7 @@ def _make_config(**kwargs):
         "doxtr_roadmap_column_zoom",
         "doxtr_roadmap_link_appendix", "doxtr_roadmap_link_appendix_builders",
         "doxtr_roadmap_link_appendix_title",
+        "doxtr_roadmap_legend",
         "doxtr_roadmap_figure", "doxtr_roadmap_figure_caption",
         "doxtr_roadmap_renderer", "doxtr_roadmap_color_resolver",
         "doxtr_semantic_palette", "doxtr_globals",
@@ -508,3 +509,22 @@ def test_undone_derivation_skipped_for_custom_renderer(monkeypatch):
     style = get_effective_style(cfg)
     # Derivation skipped → the DEFAULT_CONFIG literal undone_color is kept.
     assert style["bar"]["undone_color"] == DEFAULT_CONFIG["bar"]["undone_color"]
+
+
+# ---------------------------------------------------------------------------
+# Legend
+# ---------------------------------------------------------------------------
+
+def test_legend_defaults_to_none():
+    cfg = _make_config()
+    style = get_effective_style(cfg)
+    assert style["legend"] == DEFAULT_CONFIG["legend"]
+    assert style["legend"] is None
+
+
+def test_legend_config_value_maps_through():
+    cfg = _make_config(
+        doxtr_roadmap_legend={"position": "right", "body": "|= A |"}
+    )
+    style = get_effective_style(cfg)
+    assert style["legend"] == {"position": "right", "body": "|= A |"}

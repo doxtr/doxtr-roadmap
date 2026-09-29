@@ -263,6 +263,28 @@ DEFAULT_CONFIG = {
     # Optional heading rendered above the appendix list.
     # Empty string or None → no heading.
     "link_appendix_title": "Links",
+
+    # ----- Legend --------------------------------------------------------
+    # Optional PlantUML gantt legend rendered inside the diagram.  None
+    # (default) emits no legend.  Otherwise a dict:
+    #
+    #   {
+    #     "position": "right",   # left | right | center | top | bottom | None
+    #     "body": "<creole table lines>",
+    #   }
+    #
+    # The body is emitted verbatim between "legend <position>" and
+    # "endlegend" (the extension supplies those wrapper lines; the author
+    # writes only the table rows).  Creole <back:...> / <color:...>
+    # swatches may reference theme-core dd: semantic colours (e.g.
+    # <back:dd:primary>); those are resolved to concrete #hex before the
+    # block is emitted so PlantUML never sees a dd: token.
+    #
+    # Normally set per directive via the :legend: option rather than
+    # globally, but a global default is honoured too (a directive-level
+    # :legend: overrides it, and :legend: none / off suppresses a global
+    # default for a single chart).
+    "legend": None,
 }
 
 

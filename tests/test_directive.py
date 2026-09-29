@@ -3166,3 +3166,70 @@ def test_directive_custom_color_resolver_seam(tmp_path):
     app, warnings, src = _make_project(tmp_path, rst, extra_conf=conf)
     uml = _get_plantuml_nodes(app)[0]["uml"]
     assert "is colored in #0A0B0C/#111213" in uml
+
+
+# ---------------------------------------------------------------------------
+# Legend (:legend: option and doxtr_roadmap_legend config)
+# ---------------------------------------------------------------------------
+
+@skip_no_plantuml
+def test_directive_legend_option_renders_block(tmp_path):
+    """A :legend: option with a body renders a legend...endlegend block."""
+    rst = textwrap.dedent("""\
+        .. roadmap::
+           :legend:
+              right
+              |=  |= Category |
+              |<back:#008000>   </back>| Phase 1 |
+
+           section,name,start,end,row_group,link,tags
+           Work,Task A,2026-01-01,2026-03-31,,,
+    """)
+    conf = "doxtr_roadmap_default_start = '2026-01-01'\n"
+    app, warnings, src = _make_project(tmp_path, rst, extra_conf=conf)
+    uml = _get_plantuml_nodes(app)[0]["uml"]
+    assert "legend right" in uml
+    assert "endlegend" in uml
+    assert "Phase 1" in uml
+
+
+@skip_no_plantuml
+def test_directive_legend_global_config_renders_block(tmp_path):
+    """doxtr_roadmap_legend alone (no :legend:) renders a legend."""
+    rst = textwrap.dedent("""\
+        .. roadmap::
+
+           section,name,start,end,row_group,link,tags
+           Work,Task A,2026-01-01,2026-03-31,,,
+    """)
+    conf = (
+        "doxtr_roadmap_default_start = '2026-01-01'\n"
+        "doxtr_roadmap_legend = "
+        "{'position': 'left', 'body': '|= |= Category |'}\n"
+    )
+    app, warnings, src = _make_project(tmp_path, rst, extra_conf=conf)
+    uml = _get_plantuml_nodes(app)[0]["uml"]
+    assert "legend left" in uml
+    assert "endlegend" in uml
+    assert "Category" in uml
+
+
+@skip_no_plantuml
+def test_directive_legend_none_suppresses_global(tmp_path):
+    """:legend: none suppresses a legend configured globally."""
+    rst = textwrap.dedent("""\
+        .. roadmap::
+           :legend: none
+
+           section,name,start,end,row_group,link,tags
+           Work,Task A,2026-01-01,2026-03-31,,,
+    """)
+    conf = (
+        "doxtr_roadmap_default_start = '2026-01-01'\n"
+        "doxtr_roadmap_legend = "
+        "{'position': 'left', 'body': '|= |= Category |'}\n"
+    )
+    app, warnings, src = _make_project(tmp_path, rst, extra_conf=conf)
+    uml = _get_plantuml_nodes(app)[0]["uml"]
+    assert "endlegend" not in uml
+    assert "Category" not in uml

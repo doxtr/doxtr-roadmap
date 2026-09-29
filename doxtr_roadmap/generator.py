@@ -301,6 +301,46 @@ def _color_clause(done: str, frame) -> str:
     return done
 
 
+_LEGEND_POSITIONS = frozenset({"left", "right", "center", "top", "bottom"})
+
+
+def normalize_legend(legend):
+    """Decode a legend config value into a ``(position, body)`` tuple.
+
+    Single source of truth for the legend config shape (used by both the
+    generator here and the directive's dd: resolver).  Accepts None, a plain
+    body str, or a {"position", "body"} dict.  Returns ``(None, "")`` for any
+    unusable input so callers never have to re-check the type.
+    """
+    if isinstance(legend, str):
+        return None, legend
+    if isinstance(legend, dict):
+        return legend.get("position"), (legend.get("body") or "")
+    return None, ""
+
+
+def _legend_lines(legend) -> list:
+    """Render the PlantUML ``legend ... endlegend`` block from config.
+
+    *legend* is None (no legend), a plain body str, or a
+    {"position", "body"} dict.  The body is emitted verbatim (dd: colours
+    are already resolved upstream in the directive).  Returns [] when no
+    legend should render.
+    """
+    if not legend:
+        return []
+    position, body = normalize_legend(legend)
+    body = (body or "").strip("\n")
+    if not body.strip():
+        return []
+    if position:
+        pos = str(position).strip().lower()
+        header = f"legend {pos}" if pos in _LEGEND_POSITIONS else "legend"
+    else:
+        header = "legend"
+    return ["", header, *body.split("\n"), "endlegend"]
+
+
 # ---------------------------------------------------------------------------
 # Collision-detection helpers
 # ---------------------------------------------------------------------------
@@ -1056,6 +1096,9 @@ def generate_puml(
             f"and is colored in #CCCCCC"
         )
         lines.append("[__doxtr_empty__] is 0% completed")
+
+    # Optional legend block; dd: colours already resolved in the directive.
+    lines.extend(_legend_lines(config.get("legend")))
 
     lines.append("")
     lines.append("@endgantt")

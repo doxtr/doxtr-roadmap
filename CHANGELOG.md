@@ -5,6 +5,45 @@ All notable changes to `doxtr-roadmap` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5] — 2026-09-29 — Roadmap Legend
+
+### Added
+
+- **Optional gantt legend via the `:legend:` directive option and
+  `doxtr_roadmap_legend` config value** — renders a PlantUML `legend` /
+  `endlegend` block inside the diagram. The author writes only the creole
+  table rows; the extension supplies the wrapper. The first non-blank line may
+  be a position keyword (`left` / `right` / `center` / `top` / `bottom`);
+  otherwise PlantUML picks the default placement. Creole `<back:...>` /
+  `<color:...>` swatches may reference theme-core `dd:` semantic colours (e.g.
+  `<back:dd:primary>`); those are resolved to concrete `#hex` through the same
+  colour engine that colours the task bars (honouring dark mode and the
+  `doxtr_roadmap_color_resolver` seam), so a legend swatch always matches the
+  bars it documents and PlantUML never sees a `dd:` token. An expression that
+  fails to resolve is left verbatim (visible failure). `:legend: none` / `off`
+  / `false` / `0` suppresses a globally-configured legend for a single chart.
+  Because a blank line ends a directive option value in reStructuredText, the
+  position keyword and the table rows must be written as one contiguous
+  indented block; the validator raises an actionable error when only a
+  position keyword survives. The generator stays theme-agnostic — it emits
+  `config["legend"]` verbatim; dd: resolution happens in the directive, which
+  owns the colour resolver.
+
+### New tests
+
+- `tests/test_legend.py` — unit tests for `generator._legend_lines`
+  (none/plain-str/dict-with-and-without-position/empty and whitespace body/
+  invalid position fallback/dd already-resolved verbatim), `normalize_legend`,
+  `directive._legend_validator` (plain body/leading position keyword/off-none-
+  false-0 suppression/empty and position-only `ValueError`), and
+  `RoadmapDirective._resolve_legend_colors` (dd:/non-dd grammar substitution,
+  unresolvable and resolver-raises verbatim fallback, raw-hex passthrough).
+- `tests/test_directive.py` — end-to-end wiring: `:legend:` renders a block,
+  `doxtr_roadmap_legend` global config alone renders a block, and `:legend:
+  none` suppresses a globally-configured legend.
+- `tests/test_theme_adapter.py` — `doxtr_roadmap_legend` maps through
+  `get_effective_style` and defaults to `None`.
+
 ## [0.1.4] — 2026-09-26
 
 ### Added

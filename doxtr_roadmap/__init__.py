@@ -10,7 +10,7 @@ __version__
     Package version string.
 """
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 
 import shlex
 import subprocess
@@ -356,6 +356,12 @@ def setup(app):
                          cfg["link_appendix_builders"], "env")
     app.add_config_value("doxtr_roadmap_link_appendix_title",
                          cfg["link_appendix_title"], "env")
+
+    # Legend config value.  None (default) -> no legend.  Otherwise a dict
+    # {"position": <str|None>, "body": <str>}; a plain body string is also
+    # accepted (position defaults to None).
+    app.add_config_value("doxtr_roadmap_legend",
+                         cfg["legend"], "env", types=(dict, str, type(None)))
 
     # Figure / List-of-Figures config values
     app.add_config_value("doxtr_roadmap_figure",

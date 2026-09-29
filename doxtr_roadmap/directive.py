@@ -19,6 +19,8 @@ from docutils.statemachine import ViewList
 from sphinx.util import logging
 
 from . import csv_parser, generator
+from .generator import _LEGEND_POSITIONS as _LEGEND_POSITION_KEYWORDS
+from .generator import normalize_legend as _normalize_legend
 from . import period_expr
 from .file_options import split_spec_and_options, parse_file_options, FileOptionError
 from .theme_adapter import get_effective_style
@@ -350,6 +352,55 @@ def _link_appendix_validator(argument):
     )
 
 
+# ----- Legend helpers ------------------------------------------------------
+
+# Creole colour swatch shell: <back:EXPR> / <color:EXPR>.  EXPR is handed to
+# the pluggable colour resolver, so any resolver grammar (dd:, custom tokens,
+# raw #hex) is supported; an unresolved expression round-trips verbatim.
+_LEGEND_SWATCH_RE = re.compile(r"<(back|color):([^>]+)>", re.IGNORECASE)
+
+
+def _legend_validator(argument):
+    """Validator for the :legend: directive option.
+
+    Parses the raw value into {"position": <str|None>, "body": <str>}, or
+    returns False for a bare off/none/false/0 (suppress a global legend).
+    When the first non-blank line is exactly a position keyword it becomes
+    the position and the rest is the body; otherwise the whole value is the
+    body.  A blank line ends a directive option value in RST, so the position
+    and table rows must be one contiguous indented block.
+    """
+    if argument is None:
+        raise ValueError(":legend: requires a value (the legend table rows)")
+    text = argument.strip("\n")
+    stripped = text.strip()
+    if not stripped:
+        raise ValueError(
+            ":legend: requires a value (the legend table rows); an empty "
+            ":legend: is not allowed"
+        )
+    if stripped.lower() in ("off", "none", "false", "0"):
+        return False
+    lines = text.split("\n")
+    first_idx = next((i for i, ln in enumerate(lines) if ln.strip()), None)
+    position = None
+    if first_idx is not None:
+        candidate = lines[first_idx].strip().lower()
+        if candidate in _LEGEND_POSITION_KEYWORDS:
+            position = candidate
+            lines = lines[first_idx + 1:]
+    body = "\n".join(lines).strip("\n")
+    if not body.strip():
+        raise ValueError(
+            ":legend: has a position keyword but no table rows. The legend "
+            "body must follow the position on the very next line with no "
+            "blank line in between (a blank line ends a directive option "
+            "value in reStructuredText). Write the position and the table as "
+            "one contiguous indented block."
+        )
+    return {"position": position, "body": body}
+
+
 class RoadmapDirective(Directive):
     """The ``.. roadmap::`` directive.
 
@@ -491,6 +542,7 @@ class RoadmapDirective(Directive):
         "latex-format":                _latex_format_validator,
         "link-appendix":               _link_appendix_validator,
         "link-appendix-title":         directives.unchanged,
+        "legend":                      _legend_validator,
         # Figure / List-of-Figures options (mirror sphinxcontrib.plantuml)
         "caption":                     directives.unchanged,
         "align":                       lambda x: directives.choice(
@@ -556,6 +608,12 @@ class RoadmapDirective(Directive):
             effective_config["link_appendix"] = self.options["link-appendix"]
         if "link-appendix-title" in self.options:
             effective_config["link_appendix_title"] = self.options["link-appendix-title"]
+
+        # :legend: per-chart override (dict from the validator, or False to
+        # suppress a globally-configured legend).
+        if "legend" in self.options:
+            legend_opt = self.options["legend"]
+            effective_config["legend"] = legend_opt if legend_opt else None
 
         # ---- 2. Load items ----
         # *items* are the rows that will be rendered as bars.  *lookup_items*
@@ -839,6 +897,14 @@ class RoadmapDirective(Directive):
         color_resolver = _build_color_resolver(
             effective_config.get("color_resolver"), env.config, frame_delta
         )
+
+        # Resolve dd: semantic colours in the legend body so the generator
+        # only ever emits concrete #hex (kept theme-agnostic).
+        legend_cfg = effective_config.get("legend")
+        if legend_cfg:
+            effective_config["legend"] = self._resolve_legend_colors(
+                legend_cfg, color_resolver
+            )
 
         # ---- 7. Generate PlantUML source ----
         # Resolve the renderer seam: a child theme may set
@@ -1654,6 +1720,41 @@ class RoadmapDirective(Directive):
             )
 
         return items, lookup_items
+
+    # ------------------------------------------------------------------
+    # Legend helpers
+    # ------------------------------------------------------------------
+
+    def _resolve_legend_colors(self, legend, color_resolver):
+        """Resolve colour swatches in a legend body to concrete #hex.
+
+        Rewrites creole ``<back:EXPR>`` / ``<color:EXPR>`` swatches by handing
+        ``EXPR`` to *color_resolver* (the same engine that colours the bars),
+        so any resolver grammar is honoured rather than a hardcoded ``dd:``
+        prefix.  An expression the resolver cannot resolve (returns unchanged,
+        returns falsy, or raises) is left verbatim.  Always returns a
+        {"position", "body"} dict.
+        """
+        position, body = _normalize_legend(legend)
+
+        def _sub(match):
+            keyword, expr = match.group(1), match.group(2)
+            try:
+                # default_done=expr so an unresolved token round-trips to
+                # itself (done == expr below) and is left verbatim.
+                done, _frame = color_resolver(expr, expr, None)
+            except Exception:
+                logger.debug(
+                    "[doxtr-roadmap] legend colour resolver raised for %r; "
+                    "leaving swatch verbatim", expr, exc_info=True
+                )
+                return match.group(0)
+            if not done or done == expr:
+                return match.group(0)
+            return f"<{keyword}:{done}>"
+
+        resolved_body = _LEGEND_SWATCH_RE.sub(_sub, body)
+        return {"position": position, "body": resolved_body}
 
     # ------------------------------------------------------------------
     # Link-appendix helpers

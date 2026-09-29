@@ -256,9 +256,54 @@ unresolvable reference raises a clear build error.
 | `:width:` | length/% | Force the rendered image to fill a specific width in HTML and PDF (e.g. `100%`); not set by default |
 | `:link-appendix:` | mode | Render task links as a real list below the chart. Values: `list` (bullet list), `footnote` (real RST auto-numbered footnotes — LaTeX `\footnote` in PDF), `off` (disable). Bare flag → `list`. Overrides the global `doxtr_roadmap_link_appendix` for this chart. |
 | `:link-appendix-title:` | string | Heading text placed above the link appendix. Overrides `doxtr_roadmap_link_appendix_title` for this chart. |
+| `:legend:` | position + creole rows | PlantUML gantt legend rendered inside the diagram. The first non-blank line may be a position keyword (`left`/`right`/`center`/`top`/`bottom`); the rest is the creole table body. `<back:...>`/`<color:...>` swatches may reference theme-core `dd:` semantic colours (e.g. `<back:dd:primary>`), resolved to concrete `#hex`. `none`/`off`/`false`/`0` suppresses a globally-configured legend. Overrides `doxtr_roadmap_legend`. The position and rows must be one contiguous indented block (a blank line ends the option value). See [Legend](#legend). |
 | `:caption:` | string | Caption text; presence wraps the chart in a `nodes.figure` so it appears in the List of Figures and can be cross-referenced. |
 | `:align:` | `left`\|`center`\|`right` | Horizontal alignment of the figure; also triggers figure wrapping even without `:caption:`. |
 | `:name:` | string | Cross-reference target for the figure (e.g. `:numref:\`my-fig\`` or `:ref:\`my-fig\``). Requires `:caption:` or `:align:` to produce a figure node. |
+
+### Legend
+
+The `:legend:` option renders a PlantUML gantt legend inside the diagram. You
+write only the creole table rows; the extension supplies the `legend` /
+`endlegend` wrapper. The first non-blank line may be a position keyword
+(`left`, `right`, `center`, `top`, `bottom`); otherwise PlantUML picks the
+default placement.
+
+Creole `<back:...>` / `<color:...>` swatches may reference theme-core `dd:`
+semantic colours (e.g. `<back:dd:primary>`). These are resolved to concrete
+`#hex` through the same colour engine that colours the task bars (honouring
+dark mode), so a legend swatch always matches the bars it documents and
+PlantUML never sees a `dd:` token. An expression that fails to resolve is left
+verbatim (visible failure).
+
+```rst
+.. roadmap::
+   :file: files/roadmap.csv
+   :legend:
+      right
+      |= |= Category |
+      |<back:dd:primary>             </back>| Phase 1 |
+      |<back:#008000>             </back>| Phase 2 |
+```
+
+produces:
+
+```
+legend right
+  |= |= Category |
+  |<back:#183060>             </back>| Phase 1 |
+  |<back:#008000>             </back>| Phase 2 |
+endlegend
+```
+
+`:legend: none` (or `off` / `false` / `0`) suppresses a legend configured
+globally via `doxtr_roadmap_legend` for a single chart.
+
+**reStructuredText constraint:** a blank line ends a directive option value, so
+the position keyword and the table rows must be written as one contiguous
+indented block with no blank line between them. If only a position keyword
+survives (the body was separated by a blank line), the validator raises an
+actionable error.
 
 ### Period zoom
 
@@ -482,6 +527,12 @@ doxtr_roadmap_foreground_color = None  # None = auto; set a hex colour like "#DB
 doxtr_roadmap_link_appendix = "list"    # "list" | "footnote" | False
 doxtr_roadmap_link_appendix_builders = ["latex"]   # default: PDF only
 doxtr_roadmap_link_appendix_title = "Links"
+
+# Legend (default None → no legend). None, a body string, or a dict
+# {"position": "right", "body": "<creole table rows>"}. Usually set per
+# chart via :legend: instead; a directive :legend: overrides this and
+# :legend: none/off suppresses it for a single chart.
+doxtr_roadmap_legend = None
 
 # Figure / List-of-Figures (default off)
 # Set True to wrap every roadmap as a numbered figure automatically.

@@ -67,6 +67,7 @@ class FakeConfig:
     doxtr_roadmap_link_appendix = False
     doxtr_roadmap_link_appendix_builders = ["latex"]
     doxtr_roadmap_link_appendix_title = "Links"
+    doxtr_roadmap_legend = None
 
 
 class FakeEnv:
