@@ -133,8 +133,8 @@ required; every other column is optional and may be omitted entirely:
 |-------------|----------|-------------|
 | `section`   | no       | Section/group name, or a parent task name for subtasks. Blank or omitted → the task renders with no section header |
 | `name`      | yes      | Task display name |
-| `start`     | yes      | Start date (ISO `YYYY-MM-DD`) or a [period reference](#period-references-in-startend-cells) (`@PI27-01`) |
-| `end`       | yes      | End date (ISO `YYYY-MM-DD`). Same as `start` → milestone. Also accepts a [period reference](#period-references-in-startend-cells) (`@PI27-08`) |
+| `start`     | yes      | Start date (ISO `YYYY-MM-DD`) or a [period reference](#period-references-in-startend-cells) (`@PI27-01`). May carry [date arithmetic](#date-arithmetic) (`2026-09-30 + 90 days`) or a [sibling reference](#sibling-references-start--end) `@end()` (`@end() - 90 days`) |
+| `end`       | yes      | End date (ISO `YYYY-MM-DD`). Same as `start` → milestone. Also accepts a [period reference](#period-references-in-startend-cells) (`@PI27-08`), [date arithmetic](#date-arithmetic), or a [sibling reference](#sibling-references-start--end) `@start()` (`@start() + 90 days`) |
 | `row_group` | no       | Tasks sharing this non-empty value render on one Gantt row |
 | `link`      | no       | Plain URL or `:xlink:\`id\`` role expression |
 | `tags`      | no       | Comma-separated tag list |
@@ -235,6 +235,43 @@ Here `Big Effort` spans from the **start of PI27-01** (`2026-11-09`) to the
 Only cells that begin with `@` are treated as references; every other cell is
 still parsed strictly as an ISO date, so existing CSVs are unaffected. An
 unresolvable reference raises a clear build error.
+
+#### Date arithmetic
+
+Any `start` / `end` anchor may carry a trailing `([+-] <int> <unit>)`
+expression, where `<unit>` is one of `day(s)`, `week(s)`, `month(s)`,
+`year(s)`, `businessday(s)` (honouring `doxtr_roadmap_business_days`). The
+anchor may be a literal ISO date, a period reference, or a plain period name:
+
+```
+section,name,start,end,row_group,link,tags
+Work,Effort A,2026-09-30,2026-09-30 + 90 days,,,
+Work,Effort B,@current-quarter,@current-quarter + 2 weeks,,,
+```
+
+#### Sibling references (`@start()` / `@end()`)
+
+Within the same row, the `end` cell may reference `@start()` (the row's own
+resolved **start** date) and the `start` cell may reference `@end()` (the
+row's own resolved **end** date). Combined with arithmetic this expresses a
+relative window without repeating a date:
+
+```
+section,name,start,end,row_group,link,tags
+Work,End is start + 90d,2026-09-30,@start() + 90 days,,,
+Work,Start is end - 90d,@end() - 90 days,2026-10-30 + 7 days,,,
+```
+
+The two edges are resolved in dependency order (the referenced edge first), so
+a sibling reference can point at an edge that itself carries arithmetic (the
+second row above: `end` is `2026-10-30 + 7 days` = `2026-11-06`, then `start`
+is `@end() - 90 days` = `2026-08-08`).
+
+A row that cannot be resolved raises a clear build error stating that at least
+one of the two dates must be set to a concrete value (an ISO date or a period
+reference): both cells referencing each other (a circular dependency), a cell
+referencing a sibling whose cell is empty, or a cell referencing its own edge
+(`@start()` in `start`, `@end()` in `end`).
 
 ## Directive Options
 
@@ -587,6 +624,16 @@ doxtr_roadmap_renderer = None
 # brightness algorithm) independently of the renderer, without forking.
 doxtr_roadmap_color_resolver = None
 
+# Row/date-resolver override: dotted path to a callable with the same contract
+# as period_expr.resolve_row_window
+# ((start_cell, end_cell, ctx, name_lookup=, warn=) -> (start_iso, end_iso)).
+# None (default) uses the built-in period_expr.resolve_row_window. Lets a child
+# theme replace the per-row start/end date resolution (relative-date
+# arithmetic, @start()/@end() sibling references) independently of the
+# renderer, without forking.
+# See the "Replacing the row/date resolver" section.
+doxtr_roadmap_row_resolver = None
+
 # Tag allow-lists (optional)
 doxtr_roadmap_allowed_tags = {
     "eng": "Engineering",
@@ -769,6 +816,32 @@ brightness algorithm without replacing the renderer. When unset (default
 > Note: the built-in *undone*-colour derivation runs only for the built-in
 > renderer. A child theme that sets `doxtr_roadmap_renderer` receives the raw
 > `undone_color` and owns all colour maths itself.
+
+#### Replacing the row/date resolver
+
+The per-row `start` / `end` date resolution (relative-date arithmetic and the
+`@start()` / `@end()` sibling references) is a separate seam from the renderer
+and the colour engine. Point `doxtr_roadmap_row_resolver` at a dotted path to a
+callable with the same contract as the built-in
+`doxtr_roadmap.period_expr.resolve_row_window`:
+
+```python
+# conf.py
+doxtr_roadmap_row_resolver = "my_theme.roadmap:resolve_row_window"
+```
+
+The callable is invoked once per row as
+`resolve_row_window(start_cell, end_cell, ctx, name_lookup=..., warn=...)` and
+must return a `(start_iso, end_iso)` tuple of ISO date strings. `ctx` is a
+`period_expr.ResolutionContext`; `name_lookup` is a
+`(name) -> (start, end) | None` callback for plain period names; `warn` is a
+non-fatal diagnostic callback. Both the dotted-path form (`module.callable`)
+and the colon form (`module:callable`) are accepted, matching the other seams.
+When unset (the default `None`) the built-in `period_expr.resolve_row_window`
+is used, so existing projects are unaffected. The gating predicate
+(`period_expr.needs_computation`, which decides whether a cell needs resolving
+at all) is not part of this seam — cells that need no computation are always
+returned verbatim before the resolver runs.
 
 
 ## Figures and the List of Figures

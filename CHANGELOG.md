@@ -5,6 +5,76 @@ All notable changes to `doxtr-roadmap` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6] — 2026-09-30 — Relative Date Arithmetic and Sibling Start/End References
+
+### Added
+
+- **Date arithmetic on any `start` / `end` cell anchor** — a `start` or `end`
+  CSV cell may carry a trailing `([+-] <int> <unit>)` expression after its
+  anchor, e.g. `2026-09-30 + 90 days` or `@current-pi + 2 weeks`. The units are
+  the same as the existing relative-expression grammar (`day(s)`, `week(s)`,
+  `month(s)`, `year(s)`, `businessday(s)`, honouring
+  `doxtr_roadmap_business_days`). The anchor may be a literal ISO date, a
+  period reference (`@PI27-01`, `@current-pi`, `@now()+…`) or a plain period
+  name. This reuses the same arithmetic engine as `now()±N unit`, now factored
+  out into `period_expr.apply_relative_terms`.
+- **Sibling references `@start()` / `@end()`** — inside the same row, the `end`
+  cell may reference `@start()` (the row's own resolved start date) and the
+  `start` cell may reference `@end()` (the row's own resolved end date).
+  Combined with arithmetic this expresses relative windows without repeating a
+  date: `end = @start() + 90 days`, or `start = @end() - 90 days`. The two
+  edges are resolved in dependency order (the referenced edge first), so a
+  sibling reference can point at an edge that itself carries arithmetic (e.g.
+  `start = @end() - 90 days` while `end = 2026-10-30 + 7 days`).
+- **Actionable configuration errors** — a new `period_expr.RowWindowError`
+  (a `ValueError` subclass, so the directive renders it as a clean error node
+  rather than crashing the build) is raised when a row cannot be resolved:
+  both cells reference each other (a circular `@start()` / `@end()`
+  dependency), a cell references a sibling whose cell is empty, or a cell
+  references its own edge (`@start()` in `start`, `@end()` in `end`). Each
+  message states that at least one of the two dates must be set to a concrete
+  value (an ISO date or a period reference).
+- **`doxtr_roadmap_row_resolver` config value (new child-theme seam)** — a
+  dotted path (`module.callable` or `module:callable`) to a drop-in
+  replacement for the built-in per-row start/end date resolution, mirroring
+  the existing `doxtr_roadmap_renderer` / `doxtr_roadmap_color_resolver`
+  seams. The callable has the same contract as
+  `period_expr.resolve_row_window`
+  (`(start_cell, end_cell, ctx, name_lookup=, warn=) -> (start_iso, end_iso)`).
+  `None` (default) uses the built-in `period_expr.resolve_row_window`, so
+  existing projects are unaffected. The `needs_computation` gating predicate
+  is unchanged (cells that need no computation are returned verbatim before
+  the resolver runs).
+
+### Changed
+
+- `period_expr.try_parse_relative_date` now delegates to the extracted
+  `apply_relative_terms`; behaviour is unchanged.
+- The directive's per-row cell rewrite now resolves the `start` and `end`
+  cells together via the new `period_expr.resolve_row_window` (gated by the
+  new `period_expr.needs_computation`) instead of resolving each cell in
+  isolation. Cells that need no computation (plain ISO dates, bare period
+  names, empty cells) are returned verbatim, so all existing roadmaps are
+  unaffected.
+
+### New API
+
+- `period_expr.apply_relative_terms(anchor, tail, ctx, context_token=None)`
+- `period_expr.split_anchor_and_tail(expr) -> (anchor, tail)`
+- `period_expr.needs_computation(cell) -> bool`
+- `period_expr.resolve_row_window(start_cell, end_cell, ctx, name_lookup=None, warn=None) -> (start_iso, end_iso)`
+- `period_expr.RowWindowError`
+- `doxtr_roadmap_row_resolver` config value (dotted-path override for the
+  per-row date resolver; default `None` uses `period_expr.resolve_row_window`)
+
+### New tests
+
+- `tests/test_period_expr.py` — `apply_relative_terms` (units and malformed
+  tail), `split_anchor_and_tail`, `needs_computation`, and `resolve_row_window`
+  (plain passthrough, literal-plus-arithmetic, `@start()` / `@end()` sibling
+  references, sibling anchored on a period-reference name lookup, and the
+  circular / empty-sibling / self-reference error cases).
+
 ## [0.1.5] — 2026-09-29 — Roadmap Legend
 
 ### Added

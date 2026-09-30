@@ -3080,6 +3080,154 @@ def test_directive_period_ref_bad_calendar_errors_gracefully(tmp_path):
     )
 
 
+@skip_no_plantuml
+def test_directive_date_arithmetic_inline(tmp_path):
+    """A trailing arithmetic tail on an ISO end cell resolves in the puml.
+
+    end=2026-09-30 + 90 days -> 2026-12-29.
+    """
+    rst = textwrap.dedent("""\
+        .. roadmap::
+           :start: 2026-09-30
+
+           section,name,start,end,row_group,link,tags
+           Work,Effort,2026-09-30,2026-09-30 + 90 days,,,
+    """)
+    app, warnings, src = _make_project(tmp_path, rst)
+    nodes = _get_plantuml_nodes(app)
+    assert len(nodes) == 1, f"Expected 1 plantuml node, warnings: {warnings}"
+    uml = nodes[0]["uml"]
+    assert "[Effort]" in uml
+    assert "2026-12-29" in uml
+
+
+@skip_no_plantuml
+def test_directive_sibling_reference_inline(tmp_path):
+    """A sibling @start() reference with arithmetic resolves in the puml.
+
+    start=@PI27-01 -> PI27-01 start edge (2026-11-09)
+    end=@start() + 1 week -> 2026-11-16.
+    """
+    rst = textwrap.dedent("""\
+        .. roadmap::
+           :start: 2026-11-09
+
+           section,name,start,end,row_group,link,tags
+           PI Rhythm,PI27-01,2026-11-09,2027-01-29,,,
+           Work,Effort,@PI27-01,@start() + 1 week,,,
+    """)
+    app, warnings, src = _make_project(tmp_path, rst)
+    nodes = _get_plantuml_nodes(app)
+    assert len(nodes) == 1, f"Expected 1 plantuml node, warnings: {warnings}"
+    uml = nodes[0]["uml"]
+    assert "[Effort]" in uml
+    assert "starts 2026-11-09 and ends 2026-11-16" in uml
+
+
+@skip_no_plantuml
+def test_directive_circular_sibling_errors_gracefully(tmp_path):
+    """A circular @start()/@end() row errors cleanly rather than crashing.
+
+    The underlying ``RowWindowError`` (a ``ValueError`` subclass) must surface
+    as a directive error node rather than raising during the build (mirrors
+    ``test_directive_period_ref_bad_calendar_errors_gracefully``).
+    """
+    from sphinx.application import Sphinx
+
+    src = tmp_path / "src"
+    src.mkdir()
+    out = tmp_path / "_build" / "xml"
+    out.mkdir(parents=True)
+    doctrees = tmp_path / "_build" / ".doctrees"
+    doctrees.mkdir(parents=True)
+
+    (src / "conf.py").write_text(textwrap.dedent("""\
+        project = 'Test'
+        extensions = ['sphinxcontrib.plantuml', 'doxtr_roadmap']
+        plantuml = 'plantuml'
+        plantuml_output_format = 'png'
+        master_doc = 'index'
+    """), encoding="utf-8")
+    (src / "index.rst").write_text(textwrap.dedent("""\
+        Test
+        ====
+
+        .. roadmap::
+           :start: 2026-09-30
+
+           section,name,start,end,row_group,link,tags
+           Work,Circular,@end() - 90 days,@start() + 90 days,,,
+    """), encoding="utf-8")
+    ws = io.StringIO()
+    app = Sphinx(str(src), str(src), str(out), str(doctrees), "xml",
+                 freshenv=True, warning=ws, verbosity=0)
+    # Build must not raise; a clean error node is produced instead.
+    app.build()
+    warnings = ws.getvalue()
+    errors = _get_error_nodes(app)
+    combined = warnings + " ".join(e.astext() for e in errors)
+    assert "circular" in combined.lower() or "doxtr-roadmap error" in combined, (
+        f"expected a graceful directive error; warnings: {warnings}"
+    )
+
+
+@skip_no_plantuml
+def test_directive_row_resolver_override_is_used(tmp_path):
+    """A custom doxtr_roadmap_row_resolver callable is honoured for rows.
+
+    The override returns a fixed sentinel window for every computed row, so its
+    dates (not the built-in resolver's) appear in the generated puml.
+    """
+    from sphinx.application import Sphinx
+
+    src = tmp_path / "src"
+    src.mkdir()
+    out = tmp_path / "_build" / "xml"
+    out.mkdir(parents=True)
+    doctrees = tmp_path / "_build" / ".doctrees"
+    doctrees.mkdir(parents=True)
+
+    # A custom row resolver: ignores the cells' own arithmetic and pins every
+    # computed row to a fixed sentinel window. The sentinel dates are distinct
+    # from what the built-in resolver would produce, proving the override runs.
+    (src / "my_row_resolver.py").write_text(textwrap.dedent("""\
+        def resolve_row_window(start_cell, end_cell, ctx, name_lookup=None,
+                               warn=None):
+            return ("2030-01-01", "2030-12-31")
+    """), encoding="utf-8")
+    (src / "conf.py").write_text(textwrap.dedent("""\
+        import sys, os
+        sys.path.insert(0, os.path.dirname(__file__))
+        project = 'Test'
+        extensions = ['sphinxcontrib.plantuml', 'doxtr_roadmap']
+        plantuml = 'plantuml'
+        plantuml_output_format = 'png'
+        master_doc = 'index'
+        doxtr_roadmap_row_resolver = 'my_row_resolver:resolve_row_window'
+    """), encoding="utf-8")
+    (src / "index.rst").write_text(textwrap.dedent("""\
+        Test
+        ====
+
+        .. roadmap::
+           :start: 2026-09-30
+
+           section,name,start,end,row_group,link,tags
+           Work,Effort,2026-09-30,2026-09-30 + 90 days,,,
+    """), encoding="utf-8")
+    ws = io.StringIO()
+    app = Sphinx(str(src), str(src), str(out), str(doctrees), "xml",
+                 freshenv=True, warning=ws, verbosity=0)
+    app.build()
+    nodes = _get_plantuml_nodes(app)
+    assert len(nodes) == 1, f"warnings: {ws.getvalue()}"
+    uml = nodes[0]["uml"]
+    # The custom resolver's sentinel window is used, not the built-in
+    # 2026-09-30 + 90 days = 2026-12-29 result.
+    assert "starts 2030-01-01 and ends 2030-12-31" in uml
+    assert "2026-12-29" not in uml
+
+
 # ---------------------------------------------------------------------------
 # Per-task colour column (color_resolver integration)
 # ---------------------------------------------------------------------------

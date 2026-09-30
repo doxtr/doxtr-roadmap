@@ -53,6 +53,28 @@ def _resolve_renderer(dotted):
     return period_expr._load_hook(dotted)
 
 
+def _resolve_row_resolver(dotted):
+    """Resolve the row/date-resolver callable for a directive.
+
+    ``dotted`` is the value of ``doxtr_roadmap_row_resolver`` (config key
+    ``row_resolver`` in the effective config).  When falsy (the default
+    ``None``) the built-in :func:`period_expr.resolve_row_window` is returned
+    unchanged.  When set it is a dotted path (``module.callable`` or
+    ``module:callable``) to a drop-in replacement with the same contract as
+    ``resolve_row_window``
+    (``(start_cell, end_cell, ctx, name_lookup=, warn=) -> (start_iso, end_iso)``)
+    — the single seam a child theme uses to substitute its own per-row start/end
+    resolution without monkeypatching or forking.
+
+    Reuses :func:`period_expr._load_hook` for the dotted-path import so the
+    resolution rules match the existing ``doxtr_roadmap_period_resolver_hooks``
+    / ``doxtr_roadmap_renderer`` behaviour.
+    """
+    if not dotted:
+        return period_expr.resolve_row_window
+    return period_expr._load_hook(dotted)
+
+
 def _build_color_resolver(dotted, config, frame_delta):
     """Resolve the colour-engine callable for a directive.
 
@@ -1527,6 +1549,14 @@ class RoadmapDirective(Directive):
         def _name_lookup(token):
             return name_index.get(token.strip().lower())
 
+        # Resolve the row/date-resolver seam: a child theme may replace the
+        # built-in per-row start/end resolution via doxtr_roadmap_row_resolver.
+        # None (default) uses period_expr.resolve_row_window.  needs_computation
+        # stays as the built-in gating predicate.
+        row_resolver = _resolve_row_resolver(
+            (expr_ctx.config or {}).get("row_resolver")
+        )
+
         def _rewrite(sections):
             changed = False
             out_sections = []
@@ -1537,14 +1567,12 @@ class RoadmapDirective(Directive):
                     end_cell = task.end if hasattr(task, "end") else task[2]
                     new_start = start_cell
                     new_end = end_cell
-                    if period_expr.is_period_ref(start_cell):
-                        new_start = period_expr.resolve_cell_edge(
-                            start_cell, "start", expr_ctx,
-                            name_lookup=_name_lookup, warn=warn,
-                        )
-                    if period_expr.is_period_ref(end_cell):
-                        new_end = period_expr.resolve_cell_edge(
-                            end_cell, "end", expr_ctx,
+                    if (
+                        period_expr.needs_computation(start_cell)
+                        or period_expr.needs_computation(end_cell)
+                    ):
+                        new_start, new_end = row_resolver(
+                            start_cell, end_cell, expr_ctx,
                             name_lookup=_name_lookup, warn=warn,
                         )
                     if new_start != start_cell or new_end != end_cell:

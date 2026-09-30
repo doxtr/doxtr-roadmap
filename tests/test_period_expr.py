@@ -617,3 +617,163 @@ def test_resolve_cell_edge_relative_math():
 def test_resolve_cell_edge_space_after_sigil():
     # A space between the sigil and the token is tolerated (both are stripped).
     assert resolve_cell_edge("@ 2027-01-05", "start", ctx()) == "2027-01-05"
+
+
+# ---------------------------------------------------------------------------
+# Row-aware start/end resolution: date arithmetic + sibling references
+# (split_anchor_and_tail / needs_computation / resolve_row_window)
+# ---------------------------------------------------------------------------
+
+from doxtr_roadmap.period_expr import (
+    RowWindowError,
+    apply_relative_terms,
+    needs_computation,
+    resolve_row_window,
+    split_anchor_and_tail,
+)
+
+
+def test_apply_relative_terms_units():
+    anchor = datetime.date(2026, 9, 30)
+    c = ctx()
+    assert apply_relative_terms(anchor, "", c) == anchor
+    assert apply_relative_terms(anchor, "+ 90 days", c) == datetime.date(2026, 12, 29)
+    assert apply_relative_terms(anchor, "- 2 weeks", c) == datetime.date(2026, 9, 16)
+    assert apply_relative_terms(anchor, "+ 1 month", c) == datetime.date(2026, 10, 30)
+    assert apply_relative_terms(anchor, "+ 1 year", c) == datetime.date(2027, 9, 30)
+
+
+def test_apply_relative_terms_bad_tail_raises():
+    with pytest.raises(PeriodExprError):
+        apply_relative_terms(datetime.date(2026, 1, 1), "+ 3 fortnights", ctx())
+
+
+def test_split_anchor_and_tail():
+    assert split_anchor_and_tail("2026-09-30 + 90 days") == ("2026-09-30", "+ 90 days")
+    assert split_anchor_and_tail("@start() + 90 days") == ("@start()", "+ 90 days")
+    assert split_anchor_and_tail("@end() - 90 days") == ("@end()", "- 90 days")
+    assert split_anchor_and_tail("now()+2 weeks") == ("now()", "+2 weeks")
+    # No arithmetic tail: whole string is the anchor.
+    assert split_anchor_and_tail("2026-09-30") == ("2026-09-30", "")
+    assert split_anchor_and_tail("PI27-01") == ("PI27-01", "")
+
+
+def test_needs_computation():
+    assert needs_computation("2026-01-01 + 5 days")
+    assert needs_computation("@start() + 1 day")
+    assert needs_computation("@current-pi")
+    assert needs_computation("@2027-01-05")
+    # Plain values never need computation and are used verbatim.
+    assert not needs_computation("2026-01-01")
+    assert not needs_computation("PI27-01")
+    assert not needs_computation("")
+    assert not needs_computation(None)
+
+
+def test_resolve_row_window_plain_passthrough():
+    # Cells with no computation are returned verbatim (historical behaviour).
+    assert resolve_row_window("2026-01-01", "2026-12-31", ctx()) == (
+        "2026-01-01", "2026-12-31"
+    )
+
+
+def test_resolve_row_window_literal_arithmetic():
+    # A trailing arithmetic expression on a literal ISO date.
+    assert resolve_row_window("2026-09-30", "2026-09-30 + 90 days", ctx()) == (
+        "2026-09-30", "2026-12-29"
+    )
+
+
+def test_resolve_row_window_sibling_start_plus():
+    # @start() in the end cell anchors on the row's own resolved start date.
+    assert resolve_row_window("2026-09-30", "@start() + 90 days", ctx()) == (
+        "2026-09-30", "2026-12-29"
+    )
+
+
+def test_resolve_row_window_sibling_end_minus():
+    # @end() in the start cell anchors on the row's own resolved end date,
+    # which itself carries arithmetic — resolution follows dependency order.
+    assert resolve_row_window(
+        "@end() - 90 days", "2026-10-30 + 7 days", ctx()
+    ) == ("2026-08-08", "2026-11-06")
+
+
+def test_resolve_row_window_sibling_on_period_ref():
+    # The sibling anchor may itself be a period reference resolved via a name
+    # lookup; arithmetic is applied to the resolved edge.
+    window = (datetime.date(2026, 11, 9), datetime.date(2027, 1, 29))
+
+    def _lookup(name):
+        return window if name.strip().lower() == "pi27-01" else None
+
+    assert resolve_row_window(
+        "@PI27-01", "@start() + 1 week", ctx(), name_lookup=_lookup
+    ) == ("2026-11-09", "2026-11-16")
+
+
+def test_resolve_row_window_circular_raises():
+    with pytest.raises(RowWindowError) as exc:
+        resolve_row_window("@end() - 90 days", "@start() + 90 days", ctx())
+    assert "circular" in str(exc.value).lower()
+    assert "must be set" in str(exc.value).lower()
+
+
+def test_resolve_row_window_sibling_empty_target_raises():
+    with pytest.raises(RowWindowError) as exc:
+        resolve_row_window("", "@start() + 90 days", ctx())
+    assert "not set" in str(exc.value).lower()
+
+
+def test_resolve_row_window_self_reference_raises():
+    # @start() in the start cell (or @end() in the end cell) is a self-loop.
+    with pytest.raises(RowWindowError):
+        resolve_row_window("@start() + 1 day", "2026-01-01", ctx())
+    with pytest.raises(RowWindowError):
+        resolve_row_window("2026-01-01", "@end() + 1 day", ctx())
+
+
+def test_apply_relative_terms_businessdays():
+    # 2026-09-30 is a Wednesday; +3 business days = Thu, Fri, Mon = 2026-10-05
+    # (the intervening weekend is skipped without consuming from the count).
+    assert apply_relative_terms(
+        datetime.date(2026, 9, 30), "+ 3 businessdays", ctx()
+    ) == datetime.date(2026, 10, 5)
+
+
+def test_apply_relative_terms_month_year_overflow():
+    # Month overflow clamps the day to the shorter target month (Jan 31 has no
+    # Feb 31 counterpart -> Feb 28 in the non-leap year 2027).
+    assert apply_relative_terms(
+        datetime.date(2027, 1, 31), "+ 1 month", ctx()
+    ) == datetime.date(2027, 2, 28)
+    # Year overflow off a leap day clamps to the non-leap Feb 28.
+    assert apply_relative_terms(
+        datetime.date(2028, 2, 29), "+ 1 year", ctx()
+    ) == datetime.date(2029, 2, 28)
+
+
+def test_resolve_row_window_sibling_case_and_whitespace():
+    # A capitalised @End() in the *start* cell resolves like @end(): the start
+    # anchors on the resolved end date (2026-09-30) plus the tail.
+    assert resolve_row_window("@End() - 1 day", "2026-09-30", ctx()) == (
+        "2026-09-29", "2026-09-30"
+    )
+    # A spaced form "@ end () - 1 day" behaves the same as "@end() - 1 day".
+    assert resolve_row_window(
+        "@ end () - 1 day", "2026-09-30", ctx()
+    ) == resolve_row_window("@end() - 1 day", "2026-09-30", ctx())
+
+
+def test_resolve_row_window_period_ref_anchor_with_arithmetic():
+    # A period-ref anchor may carry an arithmetic tail on either edge: the
+    # start edge resolves to the window start, the end edge to the window end
+    # plus the tail.  Modelled on test_resolve_row_window_sibling_on_period_ref.
+    window = (datetime.date(2026, 11, 9), datetime.date(2027, 1, 29))
+
+    def _lookup(name):
+        return window if name.strip().lower() == "pi27-01" else None
+
+    assert resolve_row_window(
+        "@PI27-01", "@PI27-01 + 2 weeks", ctx(), name_lookup=_lookup
+    ) == ("2026-11-09", "2027-02-12")

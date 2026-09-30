@@ -201,6 +201,11 @@ def add_business_days(
 #   (now() | today) ([+-] N unit)*
 # unit ∈ {day(s), week(s), month(s), year(s), businessday(s)/business-day(s)}
 _ANCHOR_RE = re.compile(r"^\s*(now\(\)|today)\s*", re.IGNORECASE)
+# The unit alternation is kept literal here because the accepted spellings
+# (plural ``s`` suffixes and the ``business[ -]day`` variants) do not map
+# 1:1 to the dispatch keys.  :data:`_UNIT_DISPATCH` is the single source of
+# truth for the *branch logic* (which arithmetic runs per unit); this regex
+# only recognises the surface syntax.
 _TERM_RE = re.compile(
     r"([+-])\s*(\d+)\s*"
     r"(business[\s-]?days?|businessdays?|days?|weeks?|months?|years?)\s*",
@@ -261,6 +266,117 @@ _CALENDAR_PERIOD_DISPATCH = {
     "current-week": _week_window,
 }
 
+
+# Dispatch table mapping a normalised unit prefix to the arithmetic applied for
+# that unit: ``(date, amount, business_weekdays) -> date``.  Keys are matched
+# by ``str.startswith`` against the normalised unit (lower-cased, spaces and
+# hyphens removed), so ``businessday`` must be tested before ``day`` — hence a
+# tuple of ``(prefix, fn)`` pairs rather than a plain dict, to keep the
+# most-specific prefix first.  This is the single source of truth for the
+# per-unit branch logic that :data:`_TERM_RE` recognises syntactically.
+_UNIT_DISPATCH = (
+    ("businessday", lambda d, amount, bw: add_business_days(d, amount, bw)),
+    ("day", lambda d, amount, bw: d + datetime.timedelta(days=amount)),
+    ("week", lambda d, amount, bw: d + datetime.timedelta(weeks=amount)),
+    ("month", lambda d, amount, bw: _add_months(d, amount)),
+    ("year", lambda d, amount, bw: _add_months(d, amount * 12)),
+)
+
+def apply_relative_terms(
+    anchor: datetime.date,
+    tail: str,
+    ctx: ResolutionContext,
+    context_token: Optional[str] = None,
+) -> datetime.date:
+    """Apply an arithmetic *tail* to an *anchor* date and return the result.
+
+    The *tail* is a sequence of ``([+-] <int> <unit>)*`` terms (the part that
+    follows an anchor in a relative expression), where ``<unit>`` is one of
+    ``day(s)``, ``week(s)``, ``month(s)``, ``year(s)``, ``businessday(s)``
+    (also spelled ``business day`` / ``business-day``).  An empty / whitespace
+    tail returns *anchor* unchanged.
+
+    This is the shared arithmetic engine used by :func:`try_parse_relative_date`
+    (whose anchor is ``now()`` / ``today``) and by the CSV row resolver
+    (whose anchor may be a literal ISO date or the sibling start/end date).
+
+    Parameters
+    ----------
+    anchor:
+        The base date the terms are applied to.
+    tail:
+        The arithmetic part after the anchor, e.g. ``"+ 90 days"`` or
+        ``"- 3 businessdays + 1 month"``.
+    ctx:
+        :class:`ResolutionContext` (used for the business-day weekday mask).
+    context_token:
+        Optional original token string, quoted verbatim in error messages so
+        a malformed tail points back at the user's cell.
+
+    Raises
+    ------
+    PeriodExprError
+        If the tail contains a term that does not match the grammar.
+    """
+    d = anchor
+    rest = tail
+    business_weekdays = business_weekdays_from_config(ctx.config)
+    label = context_token if context_token is not None else tail
+
+    pos = 0
+    while pos < len(rest):
+        if rest[pos].isspace():
+            pos += 1
+            continue
+        term = _TERM_RE.match(rest, pos)
+        if not term:
+            raise PeriodExprError(
+                f"invalid relative period expression near {rest[pos:]!r} "
+                f"in {label!r}"
+            )
+        sign = 1 if term.group(1) == "+" else -1
+        amount = sign * int(term.group(2))
+        unit = term.group(3).lower().replace(" ", "").replace("-", "")
+        for prefix, fn in _UNIT_DISPATCH:
+            if unit.startswith(prefix):
+                d = fn(d, amount, business_weekdays)
+                break
+        else:  # pragma: no cover - regex already constrains the unit
+            raise PeriodExprError(f"unknown period unit {unit!r} in {label!r}")
+        pos = term.end()
+
+    return d
+
+
+def split_anchor_and_tail(expr: str) -> Tuple[str, str]:
+    """Split a date expression into its *anchor* and arithmetic *tail*.
+
+    The anchor is everything up to the first top-level ``+``/``-`` operator
+    that begins an ``([+-] <int> <unit>)`` arithmetic term; the tail is that
+    operator onward.  When no arithmetic term is present the whole string is
+    the anchor and the tail is empty.
+
+    Examples::
+
+        "2026-09-30 + 90 days"  -> ("2026-09-30", "+ 90 days")
+        "@start() + 90 days"    -> ("@start()", "+ 90 days")
+        "@end() - 90 days"      -> ("@end()", "- 90 days")
+        "2026-09-30"            -> ("2026-09-30", "")
+        "now()+2 weeks"         -> ("now()", "+2 weeks")
+
+    A match whose preceding text is empty/whitespace is skipped, so a leading
+    operator is never treated as the tail.
+    """
+    s = expr
+    for m in _TERM_RE.finditer(s):
+        # Only treat a match as the tail start if the preceding text is a
+        # plausible complete anchor (non-empty after stripping).  The first
+        # arithmetic term found this way marks the tail boundary.
+        if s[: m.start()].strip():
+            return s[: m.start()].rstrip(), s[m.start():]
+    return s.strip(), ""
+
+
 def try_parse_relative_date(
     token: str,
     ctx: ResolutionContext,
@@ -293,40 +409,7 @@ def try_parse_relative_date(
     m = _ANCHOR_RE.match(token)
     if not m:
         return None
-
-    d = ctx.today
-    rest = token[m.end():]
-    business_weekdays = business_weekdays_from_config(ctx.config)
-
-    pos = 0
-    while pos < len(rest):
-        if rest[pos].isspace():
-            pos += 1
-            continue
-        term = _TERM_RE.match(rest, pos)
-        if not term:
-            raise PeriodExprError(
-                f"invalid relative period expression near {rest[pos:]!r} "
-                f"in {token!r}"
-            )
-        sign = 1 if term.group(1) == "+" else -1
-        amount = sign * int(term.group(2))
-        unit = term.group(3).lower().replace(" ", "").replace("-", "")
-        if unit.startswith("businessday"):
-            d = add_business_days(d, amount, business_weekdays)
-        elif unit.startswith("day"):
-            d = d + datetime.timedelta(days=amount)
-        elif unit.startswith("week"):
-            d = d + datetime.timedelta(weeks=amount)
-        elif unit.startswith("month"):
-            d = _add_months(d, amount)
-        elif unit.startswith("year"):
-            d = _add_months(d, amount * 12)
-        else:  # pragma: no cover - regex already constrains the unit
-            raise PeriodExprError(f"unknown period unit {unit!r} in {token!r}")
-        pos = term.end()
-
-    return d
+    return apply_relative_terms(ctx.today, token[m.end():], ctx, token)
 
 
 def try_resolve_calendar_math(
@@ -693,6 +776,28 @@ def resolve_period_token(
 # Period references in CSV start/end cells
 # ---------------------------------------------------------------------------
 
+# A CSV ``start`` / ``end`` cell may go beyond a literal ISO date in three
+# ways, all handled by :func:`resolve_row_window` (the row-aware resolver used
+# by the directive):
+#
+# 1. **Period reference** — a leading ``@`` marks the cell as a period
+#    reference; the remainder is resolved to a window and the matching edge is
+#    substituted (``@PI27-01``, ``@current-pi``, ``@now()+2 weeks``).
+# 2. **Date arithmetic** — any anchor may carry a trailing
+#    ``([+-] <int> <unit>)`` expression, e.g. ``2026-09-30 + 90 days`` or
+#    ``@current-pi + 2 weeks`` (units: days/weeks/months/years/businessdays).
+# 3. **Sibling reference** — ``@start()`` in the *end* cell means "this row's
+#    own start date" and ``@end()`` in the *start* cell means "this row's own
+#    end date".  Combined with arithmetic this expresses relative windows:
+#    ``end = @start() + 90 days`` or ``start = @end() - 90 days``.  The two
+#    edges are resolved in dependency order.  A row whose start and end each
+#    reference the other (a circular dependency), or that references a sibling
+#    whose cell is empty, raises :class:`RowWindowError` telling the author
+#    that one of the two dates must be set to a concrete value.
+#
+# Cells with none of the above (a plain ISO date or bare period name) keep
+# their exact historical behaviour.
+
 #: Sigil that marks a CSV ``start`` / ``end`` cell as a *period reference*
 #: rather than a literal ISO date.  A leading ``@`` is stripped and the
 #: remainder is resolved to a period window; the appropriate edge of that
@@ -797,3 +902,227 @@ def resolve_cell_edge(
 
     chosen = window[0] if edge == "start" else window[1]
     return chosen.isoformat()
+
+
+# ---------------------------------------------------------------------------
+# Row-aware start/end resolution with sibling references and date arithmetic
+# ---------------------------------------------------------------------------
+
+#: Matches a sibling reference ``@start()`` / ``@end()`` (case-insensitive,
+#: whitespace-tolerant) anchored at the beginning of a cell.  The captured
+#: group names which sibling edge the cell refers to.
+_SIBLING_REF_RE = re.compile(
+    r"^\s*@\s*(start|end)\s*\(\s*\)\s*",
+    re.IGNORECASE,
+)
+
+
+class RowWindowError(ValueError):
+    """Raised when a row's start/end cells cannot be resolved together.
+
+    Covers configuration errors the row resolver detects up front:
+
+    * both cells reference each other (a circular ``@start()`` / ``@end()``
+      dependency), so neither can be computed;
+    * a cell references a sibling edge (``@start()`` / ``@end()``) whose cell
+      is empty, so there is no date to anchor the arithmetic on;
+    * a cell references its own edge (``@start()`` in a start cell / ``@end()``
+      in an end cell), which can never be satisfied.
+    """
+
+
+def _sibling_reference(cell: str) -> Optional[re.Match]:
+    """Return the sibling-reference match when *cell* begins with one.
+
+    A *sibling reference* is a cell whose anchor is ``@start()`` or ``@end()``
+    (optionally followed by an arithmetic tail such as ``+ 90 days``).  Returns
+    the :class:`re.Match` object (group 1 is the referenced edge name), or
+    ``None`` when the cell is not a sibling reference.  Returning the match
+    lets callers reuse it (edge name via ``m.group(1)``, tail split via
+    ``m.end()``) without re-running the regex.
+    """
+    if not cell:
+        return None
+    return _SIBLING_REF_RE.match(cell)
+
+
+def needs_computation(cell: str) -> bool:
+    """Return ``True`` when *cell* must be resolved rather than used verbatim.
+
+    A cell needs computation when it is a period reference (leading ``@``,
+    including a ``@start()`` / ``@end()`` sibling reference) **or** carries a
+    trailing date-arithmetic expression (e.g. ``2026-09-30 + 90 days``).  A
+    plain ISO date or a bare period name with no arithmetic returns ``False``
+    and is handled by the historical code paths unchanged.
+    """
+    if not cell:
+        return False
+    if is_period_ref(cell):
+        return True
+    _anchor, tail = split_anchor_and_tail(cell)
+    return bool(tail.strip())
+
+
+def _resolve_anchor_edge(
+    anchor: str,
+    edge: str,
+    ctx: ResolutionContext,
+    name_lookup: Optional[Callable[[str], Optional[Window]]],
+    warn: Optional[Callable[[str], None]],
+) -> datetime.date:
+    """Resolve a non-sibling *anchor* to a concrete date for one *edge*.
+
+    *anchor* is the anchor part of a cell (the arithmetic tail already
+    stripped): a literal ISO date, a period reference (``@name`` /
+    ``@current-pi`` / ``@now()+…``) or a bare period name.  A leading period
+    sigil is stripped before resolution.  The chosen window edge (start for
+    ``"start"``, end for ``"end"``) is returned as a :class:`datetime.date`.
+    """
+    token = anchor.strip()
+    if token.startswith(PERIOD_REF_SIGIL):
+        token = token[len(PERIOD_REF_SIGIL):].strip()
+    if not token:
+        raise RowWindowError(
+            f"empty period reference {anchor!r}: expected "
+            f"'{PERIOD_REF_SIGIL}<period-name-or-expression>'"
+        )
+
+    window = resolve_period_token(token, ctx, warn=warn)
+    if window is None and name_lookup is not None:
+        window = name_lookup(token)
+    if window is None:
+        raise RowWindowError(
+            f"unknown period reference {anchor!r}: {token!r} did not match any "
+            f"ISO date, configured period calendar, calendar-math expression, "
+            f"or period name in the loaded roadmap rows"
+        )
+    return window[0] if edge == "start" else window[1]
+
+
+def resolve_row_window(
+    start_cell: str,
+    end_cell: str,
+    ctx: ResolutionContext,
+    name_lookup: Optional[Callable[[str], Optional[Window]]] = None,
+    warn: Optional[Callable[[str], None]] = None,
+) -> Tuple[str, str]:
+    """Resolve a row's *start* / *end* cells together into ISO date strings.
+
+    This is the row-aware evolution of :func:`resolve_cell_edge`.  In addition
+    to the historical behaviour (period references and calendar math per cell)
+    it supports two new forms:
+
+    * **Date arithmetic on any anchor** — a trailing ``([+-] <int> <unit>)``
+      expression on a literal date, a period reference or a sibling reference,
+      e.g. ``2026-09-30 + 90 days`` or ``@current-pi + 2 weeks``.
+    * **Sibling references** — ``@start()`` in the *end* cell resolves to the
+      row's own resolved **start** date, and ``@end()`` in the *start* cell
+      resolves to the row's own resolved **end** date.  Combined with
+      arithmetic this expresses "end = start + 90 days" (``@start() + 90
+      days``) or "start = end - 90 days" (``@end() - 90 days``).
+
+    Resolution order is dependency-driven: whichever cell a sibling reference
+    points at is resolved first, then the referring cell is computed from it.
+
+    Configuration errors raise :class:`RowWindowError` with a message stating
+    that one of the two dates must be set:
+
+    * both cells reference each other (``@end() ...`` in start and
+      ``@start() ...`` in end) — a circular dependency;
+    * a cell references a sibling whose cell is empty (nothing to anchor on).
+
+    Cells that need no computation (plain ISO dates, bare period names, empty
+    cells) are returned verbatim, preserving the historical behaviour exactly.
+
+    Parameters
+    ----------
+    start_cell, end_cell:
+        Raw CSV ``start`` / ``end`` cell values for one row.
+    ctx:
+        :class:`ResolutionContext` for dynamic resolution.
+    name_lookup:
+        Optional ``(name) -> (start, end) | None`` callback for plain period
+        names (forwarded to the anchor resolver).
+    warn:
+        Optional non-fatal diagnostic callback.
+
+    Returns
+    -------
+    tuple
+        ``(start_iso, end_iso)`` — resolved ISO date strings.  A cell that
+        needed no computation is returned unchanged.
+    """
+    start_raw = start_cell or ""
+    end_raw = end_cell or ""
+
+    # Sibling-reference match per edge (reused below for the edge name and the
+    # arithmetic-tail split, so the regex runs once per cell).
+    start_sib_m = _sibling_reference(start_raw)
+    end_sib_m = _sibling_reference(end_raw)
+    start_sib = start_sib_m.group(1).lower() if start_sib_m else None
+    end_sib = end_sib_m.group(1).lower() if end_sib_m else None
+
+    # A sibling reference may only point at the *other* edge; @start() in the
+    # start cell (or @end() in the end cell) is a self-reference and cannot be
+    # satisfied.
+    if start_sib == "start":
+        raise RowWindowError(
+            f"start cell {start_raw!r} references its own edge via @start(); "
+            f"a start cell may only reference @end(). Set the start date "
+            f"explicitly or reference @end()."
+        )
+    if end_sib == "end":
+        raise RowWindowError(
+            f"end cell {end_raw!r} references its own edge via @end(); "
+            f"an end cell may only reference @start(). Set the end date "
+            f"explicitly or reference @start()."
+        )
+
+    # Circular dependency: start needs end and end needs start.
+    if start_sib == "end" and end_sib == "start":
+        raise RowWindowError(
+            f"circular date reference: start {start_raw!r} depends on the end "
+            f"date while end {end_raw!r} depends on the start date. At least "
+            f"one of the two dates must be set to a concrete value "
+            f"(an ISO date or a period reference)."
+        )
+
+    resolved: Dict[str, str] = {}
+
+    def _resolve(edge: str) -> str:
+        """Resolve one edge ('start'|'end') to an ISO date string."""
+        if edge in resolved:
+            return resolved[edge]
+        raw = start_raw if edge == "start" else end_raw
+        sib = start_sib if edge == "start" else end_sib
+        sib_m = start_sib_m if edge == "start" else end_sib_m
+
+        if sib is not None:
+            # Sibling reference: anchor on the *other* edge's resolved date.
+            other_edge = sib  # 'start' or 'end'
+            other_raw = start_raw if other_edge == "start" else end_raw
+            if not (other_raw or "").strip():
+                raise RowWindowError(
+                    f"{edge} cell {raw!r} references @{other_edge}() but the "
+                    f"{other_edge} date is not set. Set the {other_edge} date "
+                    f"to a concrete value (an ISO date or a period reference)."
+                )
+            other_iso = _resolve(other_edge)
+            anchor_date = datetime.date.fromisoformat(other_iso)
+            tail = raw[sib_m.end():]
+            result = apply_relative_terms(anchor_date, tail, ctx, raw)
+        else:
+            # Non-sibling anchor with optional arithmetic tail.
+            anchor, tail = split_anchor_and_tail(raw.strip())
+            anchor_date = _resolve_anchor_edge(
+                anchor, edge, ctx, name_lookup, warn
+            )
+            result = apply_relative_terms(anchor_date, tail, ctx, raw)
+
+        iso = result.isoformat()
+        resolved[edge] = iso
+        return iso
+
+    new_start = _resolve("start") if needs_computation(start_raw) else start_raw
+    new_end = _resolve("end") if needs_computation(end_raw) else end_raw
+    return new_start, new_end

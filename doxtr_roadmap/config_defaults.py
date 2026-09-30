@@ -211,6 +211,17 @@ DEFAULT_CONFIG = {
     # monkeypatching or forking, independently of ``renderer``.
     "color_resolver": None,
 
+    # Row/date-resolver override: dotted path (``module.callable`` or
+    # ``module:callable``) to a callable with the same contract as
+    # :func:`period_expr.resolve_row_window`
+    # (``(start_cell, end_cell, ctx, name_lookup=, warn=) -> (start_iso, end_iso)``).
+    # ``None`` (default) uses the built-in
+    # :func:`period_expr.resolve_row_window`.  A child theme can point this at
+    # its own resolver to replace the per-row start/end date resolution
+    # (relative-date arithmetic, sibling ``@start()`` / ``@end()`` references)
+    # without monkeypatching or forking, independently of ``renderer``.
+    "row_resolver": None,
+
     # Business-day definition used by relative expressions such as
     # "now()-45 businessdays".  None → Monday–Friday.  Otherwise a list of
     # weekday names (case-insensitive; full or common abbreviations) or

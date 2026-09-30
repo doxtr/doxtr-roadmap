@@ -10,7 +10,7 @@ __version__
     Package version string.
 """
 
-__version__ = "0.1.5"
+__version__ = "0.1.6"
 
 import shlex
 import subprocess
@@ -384,6 +384,8 @@ def setup(app):
                          cfg["renderer"], "env")
     app.add_config_value("doxtr_roadmap_color_resolver",
                          cfg["color_resolver"], "env")
+    app.add_config_value("doxtr_roadmap_row_resolver",
+                         cfg["row_resolver"], "env")
 
     # PlantUML version check config value
     app.add_config_value(

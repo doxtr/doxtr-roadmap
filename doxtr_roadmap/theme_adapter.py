@@ -335,6 +335,7 @@ def get_effective_style(config) -> dict:
         "business_days": DEFAULT_CONFIG["business_days"],
         "renderer": DEFAULT_CONFIG["renderer"],
         "color_resolver": DEFAULT_CONFIG["color_resolver"],
+        "row_resolver": DEFAULT_CONFIG["row_resolver"],
         "ignorable_columns": list(DEFAULT_CONFIG["ignorable_columns"]),
     }
 
@@ -436,6 +437,7 @@ def get_effective_style(config) -> dict:
         ("business_days", "doxtr_roadmap_business_days"),
         ("renderer", "doxtr_roadmap_renderer"),
         ("color_resolver", "doxtr_roadmap_color_resolver"),
+        ("row_resolver", "doxtr_roadmap_row_resolver"),
         ("ignorable_columns", "doxtr_roadmap_ignorable_columns"),
     ):
         val = getattr(config, cfg_key, None)
