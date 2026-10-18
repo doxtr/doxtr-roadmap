@@ -246,7 +246,7 @@ def test_local_fallback_resolve_tag_info():
 
 
 def test_local_fallbacks_via_module_reload(monkeypatch):
-    """After removing sphinxcontrib.xlink from sys.modules, reloaded tags module
+    """After removing doxtr_xlink from sys.modules, reloaded tags module
     uses local implementations for parse_tag_list/match_tag_pattern/resolve_tag_info.
     
     If xlink is persistently importable (namespace package), we verify the local
@@ -256,11 +256,11 @@ def test_local_fallbacks_via_module_reload(monkeypatch):
     import importlib
 
     # Save original modules
-    saved = {k: v for k, v in sys.modules.items() if "sphinxcontrib.xlink" in k}
+    saved = {k: v for k, v in sys.modules.items() if "doxtr_xlink" in k}
     for k in list(saved):
         del sys.modules[k]
     # Also hide the top-level xlink entry
-    saved_top = sys.modules.pop("sphinxcontrib.xlink", None)
+    saved_top = sys.modules.pop("doxtr_xlink", None)
 
     try:
         # Reload tags with xlink removed from sys.modules
@@ -291,6 +291,6 @@ def test_local_fallbacks_via_module_reload(monkeypatch):
         for k, v in saved.items():
             sys.modules[k] = v
         if saved_top is not None:
-            sys.modules["sphinxcontrib.xlink"] = saved_top
+            sys.modules["doxtr_xlink"] = saved_top
         # Reload to restore original bindings
         importlib.reload(tags_mod)

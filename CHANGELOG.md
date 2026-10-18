@@ -5,6 +5,18 @@ All notable changes to `doxtr-roadmap` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] — 2026-10-18 — Migration to doxtr-xlink
+
+### Changed
+
+- **Switched xlink integration from `sphinxcontrib-xlink` to `doxtr-xlink`.**
+  The former library is no longer maintained; `doxtr-xlink` is its maintained
+  successor with an identical public and internal API. The xlink detection in
+  `LinkResolver` now looks for `doxtr_xlink` in `extensions` and imports
+  `doxtr_xlink._get_xlink_data`, and `tags.py` imports `parse_tag_list`,
+  `match_tag_pattern`, and `resolve_tag_info` from `doxtr_xlink`. The dev
+  dependency was updated from `sphinxcontrib-xlink` to `doxtr-xlink`.
+
 ## [0.1.6] — 2026-09-30 — Relative Date Arithmetic and Sibling Start/End References
 
 ### Added

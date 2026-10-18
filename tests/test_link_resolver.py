@@ -138,7 +138,7 @@ def test_warning_deduplicated():
 def test_resolve_xlink_role_found():
     """xlink present, _get_xlink_data returns data."""
     warned = set()
-    app = _make_app(extensions=["sphinxcontrib.xlink"])
+    app = _make_app(extensions=["doxtr_xlink"])
     mock_get = MagicMock(return_value=("My Title", "https://example.com/resolved"))
     resolver = LinkResolver.__new__(LinkResolver)
     resolver.app = app
@@ -156,7 +156,7 @@ def test_resolve_xlink_role_found():
 def test_resolve_xlink_with_custom_label():
     """Custom label in cell wins over resolved title."""
     warned = set()
-    app = _make_app(extensions=["sphinxcontrib.xlink"])
+    app = _make_app(extensions=["doxtr_xlink"])
     mock_get = MagicMock(return_value=("Resolved Title", "https://example.com"))
     resolver = LinkResolver.__new__(LinkResolver)
     resolver.app = app
@@ -173,7 +173,7 @@ def test_resolve_xlink_with_custom_label():
 def test_resolve_xlink_not_found():
     """_get_xlink_data returns (None, None) → None + warning."""
     warned = set()
-    app = _make_app(extensions=["sphinxcontrib.xlink"])
+    app = _make_app(extensions=["doxtr_xlink"])
     mock_get = MagicMock(return_value=(None, None))
     resolver = LinkResolver.__new__(LinkResolver)
     resolver.app = app

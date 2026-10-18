@@ -465,7 +465,7 @@ decline the token.
 
 ### Tag filter
 
-Uses the same nested-bracket syntax as `sphinxcontrib.xlink`:
+Uses the same nested-bracket syntax as `doxtr-xlink`:
 
 ```rst
 .. roadmap::
@@ -741,7 +741,7 @@ doxtr_roadmap_foreground_color = "#DBDBDB"  # None = auto (theme-core text colou
 
 ### xlink integration
 
-When `sphinxcontrib.xlink` is in `extensions`, the `link` CSV column accepts
+When `doxtr_xlink` is in `extensions`, the `link` CSV column accepts
 `:xlink:\`id\`` role expressions that are resolved against the project's
 `.xlink` files. The resolved URL and title are emitted as a PlantUML hyperlink:
 

@@ -5,8 +5,8 @@ plain URLs and :xlink:`id` role expressions.
 
 xlink integration
 -----------------
-When ``sphinxcontrib.xlink`` is present in the project's extensions, the
-:class:`LinkResolver` calls ``sphinxcontrib.xlink._get_xlink_data(app, key)``
+When ``doxtr_xlink`` is present in the project's extensions, the
+:class:`LinkResolver` calls ``doxtr_xlink._get_xlink_data(app, key)``
 directly to resolve xlink IDs.  This is an internal API (leading underscore)
 but is used intentionally here because we own the ecosystem and test both
 packages together.  The import is guarded by ``try/except (ImportError,
@@ -28,7 +28,7 @@ from sphinx.util import logging
 
 logger = logging.getLogger(__name__)
 
-# Matches the xlink role body, mirroring sphinxcontrib.xlink.roles.xlink_role.
+# Matches the xlink role body, mirroring doxtr_xlink.roles.xlink_role.
 # The leading colon is optional so a stray ``xlink:`id``` typo still resolves.
 _ROLE_RE = re.compile(r":?xlink:`(?P<body>[^`]*)`")
 _LABEL_RE = re.compile(r"^(?P<label>.*)\s*<(?P<key>.*)>$")
@@ -43,7 +43,7 @@ _LABEL_RE = re.compile(r"^(?P<label>.*)\s*<(?P<key>.*)>$")
 def parse_xlink_role(cell: str):
     """Parse a full xlink role expression from a CSV cell.
 
-    Accepts any of the forms the sphinxcontrib.xlink role accepts:
+    Accepts any of the forms the doxtr_xlink role accepts:
 
     * ``:xlink:`some-id```
     * ``:xlink:`Custom title <some-id>```
@@ -81,7 +81,7 @@ def _local_xlink_scan(app, link_id: str):
     """Minimal local fallback that scans ``.xlink`` files for *link_id*.
 
     This is the AttributeError fallback for OQ-3: used only when
-    ``sphinxcontrib.xlink._get_xlink_data`` is absent (e.g. future API
+    ``doxtr_xlink._get_xlink_data`` is absent (e.g. future API
     change).  Mirrors the ``id :: title :: url :: tags`` line format.
 
     Parameters
@@ -129,7 +129,7 @@ class LinkResolver:
     """Resolves ``link`` CSV column values to ``(url, title)`` tuples.
 
     Handles plain URLs and ``:xlink:`id``` role expressions.  When
-    ``sphinxcontrib.xlink`` is not loaded, xlink role expressions produce a
+    ``doxtr_xlink`` is not loaded, xlink role expressions produce a
     one-time warning and return ``None``.
 
     Per-build warning deduplication is stored on the Sphinx env object under
@@ -150,7 +150,7 @@ class LinkResolver:
     def __init__(self, app, _warned=None):
         self.app = app
         self._xlink_available = (
-            "sphinxcontrib.xlink" in app.config.extensions
+            "doxtr_xlink" in app.config.extensions
         )
         # Per-build dedup: store on env so multiple apps don't share state.
         # Unit tests may pass their own set via _warned.
@@ -170,11 +170,11 @@ class LinkResolver:
         self._get_xlink_data = None
         if self._xlink_available:
             try:
-                from sphinxcontrib.xlink import _get_xlink_data
+                from doxtr_xlink import _get_xlink_data
                 self._get_xlink_data = _get_xlink_data
             except (ImportError, AttributeError):
                 logger.warning(
-                    "doxtr-roadmap: sphinxcontrib.xlink._get_xlink_data is "
+                    "doxtr-roadmap: doxtr_xlink._get_xlink_data is "
                     "unavailable (API changed?); falling back to local .xlink "
                     "file scan for link resolution."
                 )
@@ -220,7 +220,7 @@ class LinkResolver:
             if wkey not in self._warned:
                 logger.warning(
                     f"doxtr-roadmap: link cell '{cell}' looks like an xlink "
-                    f"role but sphinxcontrib.xlink is not loaded; skipping."
+                    f"role but doxtr_xlink is not loaded; skipping."
                 )
                 self._warned.add(wkey)
             return None

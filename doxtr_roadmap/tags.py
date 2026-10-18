@@ -1,7 +1,7 @@
 """Tag parsing and filtering helpers for doxtr_roadmap.
 
 Provides local implementations of the tag functions required by the extension.
-When ``sphinxcontrib.xlink`` is available its ``parse_tag_list``,
+When ``doxtr_xlink`` is available its ``parse_tag_list``,
 ``match_tag_pattern``, and ``resolve_tag_info`` are used directly (they are
 identical in behaviour); local copies are used otherwise.
 
@@ -10,7 +10,7 @@ always local (the xlink version is a method on a class, not importable as a
 standalone function).
 
 Source note: the local implementations are verbatim copies of the equivalents
-in sphinxcontrib.xlink (directives.XLinkListDirective._parse_nested_tags and
+in doxtr_xlink (directives.XLinkListDirective._parse_nested_tags and
 __init__.parse_tag_list / match_tag_pattern / resolve_tag_info).  They must be
 kept in sync with xlink if xlink updates the tag syntax.
 
@@ -243,7 +243,7 @@ def parse_row_tags(raw: str) -> list:
 
 _xlink_present = False
 try:
-    from sphinxcontrib.xlink import (
+    from doxtr_xlink import (
         parse_tag_list,
         match_tag_pattern,
         resolve_tag_info,
