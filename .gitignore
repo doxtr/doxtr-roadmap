@@ -62,3 +62,7 @@ coverage.xml
 
 # Plans / internal notes
 plans
+
+# Local reference copy of upstream source (not tracked)
+master-repo
+patches

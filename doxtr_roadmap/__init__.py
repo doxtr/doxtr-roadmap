@@ -10,7 +10,7 @@ __version__
     Package version string.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 import shlex
 import subprocess
@@ -27,7 +27,7 @@ from .config_defaults import DEFAULT_CONFIG
 # The theme-core package name lives in theme_adapter (the integration-boundary
 # module) so both the auto-load helper here and the detection/read logic there
 # share one source of truth for the package name.
-from .theme_adapter import _THEME_CORE_PACKAGE
+from .theme_adapter import _THEME_CORE_PACKAGE, _UNIVERSAL_THEME_CORE_PACKAGE
 
 
 def _autoload_theme_core(app):
@@ -81,30 +81,34 @@ def _autoload_theme_core(app):
         )
         return
 
-    # Only load when the package is actually importable; find_spec does not
-    # import or execute the package, so an absent theme-core costs nothing.
+    # Prefer PDF core when installed (which chains into doxtr_theme_core),
+    # falling back cleanly to universal doxtr_theme_core on HTML-only installs.
+    target_pkg = _THEME_CORE_PACKAGE
     if importlib.util.find_spec(_THEME_CORE_PACKAGE) is None:
-        logger.debug(
-            "[doxtr-roadmap] %s is not installed; skipping auto-load. "
-            "The extension works without it (theme-core integration inactive).",
-            _THEME_CORE_PACKAGE,
-        )
-        return
+        if importlib.util.find_spec(_UNIVERSAL_THEME_CORE_PACKAGE) is not None:
+            target_pkg = _UNIVERSAL_THEME_CORE_PACKAGE
+        else:
+            logger.debug(
+                "[doxtr-roadmap] %s is not installed; skipping auto-load. "
+                "The extension works without it (theme-core integration inactive).",
+                _THEME_CORE_PACKAGE,
+            )
+            return
 
     try:
         # No-op if the user already listed theme-core in conf.py extensions.
-        app.setup_extension(_THEME_CORE_PACKAGE)
+        app.setup_extension(target_pkg)
         logger.debug(
             "[doxtr-roadmap] auto-loaded %s (installed and "
             "doxtr_roadmap_autoload_theme_core enabled).",
-            _THEME_CORE_PACKAGE,
+            target_pkg,
         )
     except Exception as exc:  # pragma: no cover - defensive
         # An optional integration must never abort the build.
         logger.info(
             "[doxtr-roadmap] could not auto-load %s (%s); continuing without "
             "the theme-core integration.",
-            _THEME_CORE_PACKAGE,
+            target_pkg,
             exc,
         )
 

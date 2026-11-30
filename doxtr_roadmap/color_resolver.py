@@ -55,11 +55,16 @@ _THEME_CORE_ERROR_COLOR = "#ff0000"
 
 
 def _theme_core():
-    """Return the ``doxtr_pdf_theme_core`` module, or ``None`` when absent.
+    """Return ``doxtr_theme_core`` (preferred) or ``doxtr_pdf_theme_core``, or ``None``.
 
     Importing inside the function (rather than at module import time) keeps the
     optional dependency truly optional and lets tests monkeypatch the import.
     """
+    try:
+        import doxtr_theme_core as core
+        return core
+    except ImportError:
+        pass
     try:
         import doxtr_pdf_theme_core as core
     except ImportError:
@@ -140,10 +145,16 @@ def _adjust_brightness(hex_color: str, percentage: float):
     """
     core = _theme_core()
     if core is not None:
+        adjust_hex_brightness = None
         try:
-            from doxtr_pdf_theme_core.utils import adjust_hex_brightness
+            from doxtr_theme_core.colors import adjust_hex_brightness  # type: ignore[attr-defined]
         except ImportError:
-            adjust_hex_brightness = None
+            pass
+        if adjust_hex_brightness is None:
+            try:
+                from doxtr_pdf_theme_core.utils import adjust_hex_brightness
+            except ImportError:
+                adjust_hex_brightness = None
         if adjust_hex_brightness is not None:
             return adjust_hex_brightness(hex_color, percentage)
     # Pure-Python fallback (theme-core absent / older layout).
@@ -199,11 +210,20 @@ def _merged_light_palette(config, core) -> dict:
     user_raw = getattr(config, "doxtr_semantic_palette", None) or {}
     theme_defaults = getattr(config, "doxtr_theme_defaults", None) or {}
     theme_raw = theme_defaults.get("semantic_palette", {}) or {}
-    try:
-        from doxtr_pdf_theme_core.core_config import DOXTR_SEMANTIC_PALETTE
-        core_defaults = DOXTR_SEMANTIC_PALETTE
-    except ImportError:
-        core_defaults = getattr(core, "DOXTR_SEMANTIC_PALETTE", {}) or {}
+    core_defaults = None
+    core_name = getattr(core, "__name__", "")
+    if core_name == "doxtr_theme_core":
+        try:
+            from doxtr_theme_core import DOXTR_SEMANTIC_PALETTE
+            core_defaults = DOXTR_SEMANTIC_PALETTE
+        except ImportError:
+            core_defaults = None
+    if core_defaults is None:
+        try:
+            from doxtr_pdf_theme_core.core_config import DOXTR_SEMANTIC_PALETTE
+            core_defaults = DOXTR_SEMANTIC_PALETTE
+        except ImportError:
+            core_defaults = getattr(core, "DOXTR_SEMANTIC_PALETTE", {}) or {}
 
     def _strip_dark(d):
         return {k: v for k, v in d.items() if k != "dark"}
@@ -240,11 +260,18 @@ def _relative_luminance(hex_color: str) -> float:
     """
     core = _theme_core()
     if core is not None:
+        fn = None
         try:
-            from doxtr_pdf_theme_core import utils as _core_utils
-            fn = getattr(_core_utils, "_get_luminance", None)
+            from doxtr_theme_core import colors as _core_colors
+            fn = getattr(_core_colors, "_get_luminance", None)
         except ImportError:
             fn = None
+        if fn is None:
+            try:
+                from doxtr_pdf_theme_core import utils as _core_utils
+                fn = getattr(_core_utils, "_get_luminance", None)
+            except ImportError:
+                fn = None
         if fn is not None:
             try:
                 return fn(hex_color)
@@ -544,13 +571,21 @@ class ColorResolver:
         Returns the resolved hex string, or ``None`` on failure so the caller
         falls back to the default colour.
         """
+        resolve_color = None
         try:
-            from doxtr_pdf_theme_core.utils import resolve_color
+            from doxtr_theme_core import resolve_color
         except ImportError:
+            resolve_color = None
+        if resolve_color is None:
+            try:
+                from doxtr_pdf_theme_core.utils import resolve_color
+            except ImportError:
+                resolve_color = None
+        if resolve_color is None:
             if not self._warned_no_core:
                 logger.warning(
                     "doxtr-roadmap: semantic colour '%s' requires "
-                    "doxtr_pdf_theme_core to be installed; falling back to "
+                    "doxtr_theme_core or doxtr_pdf_theme_core to be installed; falling back to "
                     "the default colour.",
                     expr,
                 )

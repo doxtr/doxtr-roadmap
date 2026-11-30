@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 # constant rather than repeating the literal, keeping the name in sync across
 # the load (``__init__``) and read/detect (this module) touch points.
 _THEME_CORE_PACKAGE = "doxtr_pdf_theme_core"
+_UNIVERSAL_THEME_CORE_PACKAGE = "doxtr_theme_core"
 
 # Seed colour used when the dark-mode context provides no text_color and we
 # must derive a readable label by soft-inverting the default black.
@@ -75,7 +76,7 @@ def _theme_core_loaded(config) -> bool:
         True if theme-core is loaded and initialised for this build.
     """
     extensions = getattr(config, "extensions", None) or []
-    if _THEME_CORE_PACKAGE in extensions:
+    if _UNIVERSAL_THEME_CORE_PACKAGE in extensions or _THEME_CORE_PACKAGE in extensions:
         return True
     # Transitive load: theme-core's config-inited hook set this resolved value
     # even though it is absent from the user's conf.py extensions list. A
@@ -133,10 +134,24 @@ def _get_dark_mode_context(config):
     than failing the whole Sphinx build.  Importing inside the function
     ensures monkeypatching in tests is respected.
     """
-    try:
-        from doxtr_pdf_theme_core import get_dark_mode_context
-    except ImportError:
-        return None
+    extensions = getattr(config, "extensions", None) or []
+    use_universal_first = _UNIVERSAL_THEME_CORE_PACKAGE in extensions and (
+        _THEME_CORE_PACKAGE not in extensions
+    )
+    get_dark_mode_context = None
+    if use_universal_first:
+        try:
+            from doxtr_theme_core import get_dark_mode_context
+        except ImportError:
+            get_dark_mode_context = None
+    if get_dark_mode_context is None:
+        try:
+            from doxtr_pdf_theme_core import get_dark_mode_context
+        except ImportError:
+            try:
+                from doxtr_theme_core import get_dark_mode_context
+            except ImportError:
+                return None
     try:
         return get_dark_mode_context(config)
     except Exception:

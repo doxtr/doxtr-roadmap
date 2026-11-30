@@ -5,6 +5,15 @@ All notable changes to `doxtr-roadmap` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] — 2026-11-30 — Universal doxtr-theme-core Interop
+
+### Added
+
+- **Soft `doxtr-theme-core` color palette and dark-mode interop.**
+  `theme_adapter.py` and `color_resolver.py` now read active brand semantic
+  palettes, dark-mode flags, and WCAG contrast resolution from
+  `doxtr-theme-core` alongside `doxtr-pdf-theme-core`.
+
 ## [0.2.0] — 2026-10-18 — Migration to doxtr-xlink
 
 ### Changed
