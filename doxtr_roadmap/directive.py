@@ -5,6 +5,8 @@ CSV parsing, tag filtering, link resolution, style adaptation, PlantUML
 generation, and the sphinxcontrib.plantuml node construction.
 """
 
+from __future__ import annotations
+
 import copy
 import csv
 import glob
@@ -13,6 +15,7 @@ import os
 import re
 import datetime
 from pathlib import Path
+from typing import Optional
 
 from docutils import nodes as docutils_nodes
 from docutils.parsers.rst import Directive, directives

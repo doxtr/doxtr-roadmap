@@ -805,3 +805,12 @@ def test_mark_roadmap_dark_ready_registers_png_and_svg():
     assert "plantuml-abc123.png" in env._doxtr_dark_substituted
     assert "plantuml-abc123.svg" in env._doxtr_dark_substituted
 
+
+def test_directive_type_hints_resolve_without_pep649():
+    import typing
+    from doxtr_roadmap.directive import RoadmapDirective
+
+    hints = typing.get_type_hints(RoadmapDirective._load_from_file_option)
+    assert "reader_options" in hints
+    assert hints["return"] is tuple
+
