@@ -11,12 +11,12 @@ Grammar
 An option string is the text inside ``[...]`` appended directly to a filename::
 
     sprints/sprint-01.csv[ignore=section,link;norender]
+    planning/roadmap.xlsx[sheet=Q1 Plan;cell-range=A1:H25;ignore=tags]
 
 - Options are separated by ``;``.
 - Each option is either:
     * a **bare flag** — a single identifier (e.g. ``norender``); or
-    * a **key=value** pair whose value is a comma-separated list
-      (e.g. ``ignore=section,link``).
+    * a **key=value** pair (e.g. ``ignore=section,link`` or ``sheet=Q1 Plan``).
 - Whitespace around separators, keys, and values is ignored.
 - Keys and flags are matched case-insensitively.
 
@@ -32,8 +32,37 @@ Supported options
 
 ``norender`` (flag)
     Load and parse the file normally (so its rows remain available for
-    period-name resolution and are documented in the source CSV), but emit no
+    period-name resolution and are documented in the source data), but emit no
     bars from this file into the generated diagram.
+
+``sheet=<name-or-index>``
+    Worksheet name or 0-based tab index for spreadsheet workbooks
+    (``.xlsx``, ``.xlsm``, ``.ods``, ``.fods``).
+
+``cell-range=<A1:Z99>`` (alias ``range=<A1:Z99>``)
+    Optional A1 cell range slice inside the selected worksheet.
+
+``format=<fmt>``
+    Explicit data format override (``auto``, ``csv``, ``tsv``, ``xlsx``,
+    ``xlsm``, ``ods``, ``fods``, ``rst``, ``grid``, ``simple``, ``list``).
+
+``delim=<char-or-alias>``
+    CSV/TSV field delimiter (single character or ``tab``, ``space``,
+    ``\\t``, ``U+XXXX``).
+
+``header-rows=<N>``
+    Number of leading header rows (non-negative integer).
+
+``encoding=<codec>``
+    Character encoding override for text-based files.
+
+``evaluate-formulas=<true|false>``
+    Evaluate cached formula values (``true``, default) vs. raw formula text
+    (``false``) for ``.xlsx`` / ``.xlsm`` workbooks.
+
+``unmerge-fill=<repeat|empty>``
+    How merged spreadsheet cells are expanded across covered cells (default
+    ``repeat``).
 
 The parser is deliberately dependency-free so it can be unit-tested in
 isolation and reused by both the directive and the period-calendar loader.
@@ -65,10 +94,34 @@ class FileOptions(NamedTuple):
         against the ignorable set).  May be empty.
     norender:
         ``True`` when the file's rows must be loaded but not rendered as bars.
+    sheet:
+        Optional worksheet name or 0-based index for spreadsheets.
+    cell_range:
+        Optional A1 cell range slice for spreadsheets.
+    format:
+        Optional explicit format override (``csv``, ``tsv``, ``xlsx``, etc.).
+    delimiter:
+        Optional delimiter override for CSV/TSV files.
+    header_rows:
+        Optional number of leading header rows.
+    encoding:
+        Optional text encoding override.
+    evaluate_formulas:
+        Optional ``data_only`` flag for Excel workbooks.
+    unmerge_fill:
+        Optional merged-cell expansion mode (``"repeat"`` or ``"empty"``).
     """
 
     ignore_columns: frozenset
     norender: bool = False
+    sheet: Optional[str] = None
+    cell_range: Optional[str] = None
+    format: Optional[str] = None
+    delimiter: Optional[str] = None
+    header_rows: Optional[int] = None
+    encoding: Optional[str] = None
+    evaluate_formulas: Optional[bool] = None
+    unmerge_fill: Optional[str] = None
 
 
 # An empty options object — the common "no bracket present" case.
@@ -78,7 +131,37 @@ _EMPTY = FileOptions(ignore_columns=frozenset(), norender=False)
 _KNOWN_FLAGS = frozenset({"norender"})
 
 # Recognised key=value option keys (case-insensitive).
-_KNOWN_KEYS = frozenset({"ignore"})
+_KNOWN_KEYS = frozenset({
+    "ignore",
+    "sheet",
+    "cell-range",
+    "range",
+    "format",
+    "delim",
+    "header-rows",
+    "encoding",
+    "evaluate-formulas",
+    "unmerge-fill",
+})
+
+_VALID_FORMATS = frozenset({
+    "auto",
+    "csv",
+    "tsv",
+    "xlsx",
+    "xlsm",
+    "ods",
+    "fods",
+    "rst",
+    "grid",
+    "simple",
+    "list",
+})
+
+_VALID_UNMERGE_MODES = frozenset({"repeat", "empty"})
+
+_BOOL_TRUE = frozenset({"true", "1", "yes", "on"})
+_BOOL_FALSE = frozenset({"false", "0", "no", "off"})
 
 # A filename spec optionally followed by a single trailing ``[...]`` bracket.
 # The bracket, when present, must be the last thing in the token so that glob
@@ -117,6 +200,24 @@ def split_spec_and_options(spec: str) -> Tuple[str, Optional[str]]:
     return m.group("file").strip(), m.group("opts")
 
 
+def _require_nonempty(key: str, raw_value: str) -> str:
+    val = raw_value.strip()
+    if not val:
+        raise FileOptionError(f"{key}= requires a non-empty value")
+    return val
+
+
+def _parse_bool_option(key: str, raw_value: str) -> bool:
+    val = raw_value.strip().lower()
+    if val in _BOOL_TRUE:
+        return True
+    if val in _BOOL_FALSE:
+        return False
+    raise FileOptionError(
+        f"{key}= must be true/false (got {raw_value.strip()!r})"
+    )
+
+
 def parse_file_options(options_str, ignorable_columns) -> FileOptions:
     """Parse an option string (the text between ``[`` and ``]``).
 
@@ -136,8 +237,8 @@ def parse_file_options(options_str, ignorable_columns) -> FileOptions:
     Raises
     ------
     FileOptionError
-        On an unknown option key/flag, a malformed segment, or an ``ignore=``
-        value naming a non-ignorable column.
+        On an unknown option key/flag, a malformed segment, invalid option
+        value, or an ``ignore=`` value naming a non-ignorable column.
     """
     if options_str is None:
         return _EMPTY
@@ -146,6 +247,14 @@ def parse_file_options(options_str, ignorable_columns) -> FileOptions:
 
     ignore_cols: set = set()
     norender = False
+    sheet: Optional[str] = None
+    cell_range: Optional[str] = None
+    fmt: Optional[str] = None
+    delimiter: Optional[str] = None
+    header_rows: Optional[int] = None
+    encoding: Optional[str] = None
+    evaluate_formulas: Optional[bool] = None
+    unmerge_fill: Optional[str] = None
 
     for raw_seg in options_str.split(";"):
         seg = raw_seg.strip()
@@ -174,6 +283,44 @@ def parse_file_options(options_str, ignorable_columns) -> FileOptions:
                             f"{', '.join(sorted(allowed_cols)) or '(none)'})"
                         )
                     ignore_cols.add(col)
+            elif key == "sheet":
+                sheet = _require_nonempty(key, value)
+            elif key in ("cell-range", "range"):
+                cell_range = _require_nonempty(key, value)
+            elif key == "format":
+                candidate = _require_nonempty(key, value).lower()
+                if candidate not in _VALID_FORMATS:
+                    raise FileOptionError(
+                        f"unknown format {candidate!r} "
+                        f"(supported: {', '.join(sorted(_VALID_FORMATS))})"
+                    )
+                fmt = candidate
+            elif key == "delim":
+                delimiter = _require_nonempty(key, value)
+            elif key == "header-rows":
+                raw_hr = _require_nonempty(key, value)
+                try:
+                    parsed_hr = int(raw_hr)
+                except ValueError as exc:
+                    raise FileOptionError(
+                        f"header-rows= must be a non-negative integer (got {raw_hr!r})"
+                    ) from exc
+                if parsed_hr < 0:
+                    raise FileOptionError(
+                        f"header-rows= must be a non-negative integer (got {raw_hr!r})"
+                    )
+                header_rows = parsed_hr
+            elif key == "encoding":
+                encoding = _require_nonempty(key, value)
+            elif key == "evaluate-formulas":
+                evaluate_formulas = _parse_bool_option(key, value)
+            elif key == "unmerge-fill":
+                candidate = _require_nonempty(key, value).lower()
+                if candidate not in _VALID_UNMERGE_MODES:
+                    raise FileOptionError(
+                        f"unmerge-fill= must be 'repeat' or 'empty' (got {candidate!r})"
+                    )
+                unmerge_fill = candidate
         else:
             flag = seg.lower()
             if flag not in _KNOWN_FLAGS:
@@ -185,4 +332,15 @@ def parse_file_options(options_str, ignorable_columns) -> FileOptions:
             if flag == "norender":
                 norender = True
 
-    return FileOptions(ignore_columns=frozenset(ignore_cols), norender=norender)
+    return FileOptions(
+        ignore_columns=frozenset(ignore_cols),
+        norender=norender,
+        sheet=sheet,
+        cell_range=cell_range,
+        format=fmt,
+        delimiter=delimiter,
+        header_rows=header_rows,
+        encoding=encoding,
+        evaluate_formulas=evaluate_formulas,
+        unmerge_fill=unmerge_fill,
+    )

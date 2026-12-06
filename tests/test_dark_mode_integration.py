@@ -638,3 +638,170 @@ def test_effective_style_use_theme_core_string_false():
     # Theme-core disabled: done_color stays at the DEFAULT_CONFIG value
     assert style["bar"]["done_color"] == DEFAULT_CONFIG["bar"]["done_color"]
 
+
+def test_effective_style_and_color_resolver_force_dark_in_auto_mode():
+    """force_dark=True uses the theme's dark palette even when dark mode is off."""
+    from types import SimpleNamespace
+    from doxtr_roadmap.color_resolver import ColorResolver
+    from doxtr_roadmap.color_resolver import derive_undone_color
+
+    config = SimpleNamespace(
+        extensions=["doxtr_theme_core"],
+        doxtr_theme_brand=None,
+        doxtr_color_scheme="auto",
+        doxtr_dark_mode=False,
+        doxtr_semantic_palette={
+            "primary": "#5B21B6",
+            "secondary": "#1D4ED8",
+            "dark": {"primary": "#C4B5FD", "secondary": "#60A5FA", "page": "#111015", "text": "#F3F1F8"},
+        },
+        doxtr_dark_semantic_palette={},
+        doxtr_globals={"light": {}},
+        doxtr_roadmap_use_theme_core="auto",
+    )
+    light_style = theme_adapter.get_effective_style(config, force_dark=False)
+    dark_style = theme_adapter.get_effective_style(config, force_dark=True)
+
+    assert light_style["bar"]["done_color"] == "#5B21B6"
+    assert light_style["diagram_background_color"] is None
+
+    assert dark_style["bar"]["done_color"] == "#C4B5FD"
+    assert dark_style["diagram_background_color"] == "#111015"
+    assert dark_style["foreground_color"] == "#F3F1F8"
+    assert dark_style["bar"]["undone_color"] == derive_undone_color("#C4B5FD", 88.7, dark_mode=True)
+
+    resolver_dark = ColorResolver.from_config(config, force_dark=True)
+    done_hex, _ = resolver_dark.resolve("dd:primary", dark_style["bar"]["done_color"], None)
+    assert done_hex.upper() == "#C4B5FD"
+    raw_hex, _ = resolver_dark.resolve("#000000", dark_style["bar"]["done_color"], None)
+    assert raw_hex != "#000000"
+
+
+def test_epub_auto_emits_dual_light_and_dark_plantuml_nodes(tmp_path):
+    """In EPUB auto mode, RoadmapDirective emits native light+dark nodes inside a figure."""
+    from types import SimpleNamespace
+    from docutils import nodes as docutils_nodes
+    from docutils.parsers.rst import Parser
+    from docutils.utils import new_document
+    from docutils.frontend import OptionParser
+    import sphinxcontrib.plantuml as scp
+    from doxtr_roadmap.directive import RoadmapDirective
+
+    config = SimpleNamespace(
+        extensions=["doxtr_theme_core", "doxtr_epub_theme_core"],
+        doxtr_theme_brand=None,
+        doxtr_color_scheme="auto",
+        doxtr_dark_mode=False,
+        doxtr_epub_dark_images=True,
+        doxtr_semantic_palette={
+            "primary": "#5B21B6",
+            "dark": {"primary": "#C4B5FD", "page": "#111015", "text": "#F3F1F8"},
+        },
+        doxtr_dark_semantic_palette={},
+        doxtr_globals={"light": {}},
+        doxtr_roadmap_use_theme_core="auto",
+        doxtr_roadmap_figure=True,
+    )
+    app = SimpleNamespace(builder=SimpleNamespace(name="epub", format="epub"), config=config)
+    env = SimpleNamespace(
+        config=config,
+        app=app,
+        srcdir=str(tmp_path),
+        docname="roadmap_doc",
+        doc2path=lambda dn, base=None: "roadmap_doc.rst",
+    )
+
+    doc = new_document("roadmap_doc.rst", OptionParser(components=(Parser,)).get_default_values())
+    doc.settings.env = env
+    state = MagicMock()
+    state.document = doc
+    state.nested_parse = MagicMock()
+    state.inline_text = MagicMock(return_value=([docutils_nodes.Text("EPUB Roadmap")], []))
+
+    directive = RoadmapDirective(
+        name="roadmap",
+        arguments=[],
+        options={"caption": "EPUB Roadmap"},
+        content=["Section, Task A, 2026-01-01, 2026-02-01"],
+        lineno=1,
+        content_offset=0,
+        block_text=".. roadmap::",
+        state=state,
+        state_machine=MagicMock(),
+    )
+    # Bypass add_name side effects for minimal mock doc
+    directive.add_name = MagicMock()
+
+    out_nodes = directive.run()
+    assert len(out_nodes) == 1
+    fig = out_nodes[0]
+    assert isinstance(fig, docutils_nodes.figure)
+    puml_nodes = [c for c in fig.children if isinstance(c, scp.plantuml)]
+    assert len(puml_nodes) == 2
+    light_node, dark_node = puml_nodes
+    assert "doxtr-img-light" in light_node["classes"]
+    assert "doxtr-img-dark" in dark_node["classes"]
+    assert light_node.get("html_format") == "svg_img"
+    assert dark_node.get("html_format") == "svg_img"
+    assert "BackGroundColor #111015" not in light_node["uml"]
+    assert "BackGroundColor #111015" in dark_node["uml"]
+
+    skip_set = getattr(env, "_doxtr_epub_image_skip", set())
+    assert len(skip_set) == 4
+    assert sum(1 for name in skip_set if name.startswith("plantuml-") and name.endswith(".png")) == 2
+    assert sum(1 for name in skip_set if name.startswith("plantuml-") and name.endswith(".svg")) == 2
+
+
+def test_epub_respects_explicit_html_format_png_override(tmp_path):
+    from types import SimpleNamespace
+    from docutils import nodes as docutils_nodes
+    from docutils.parsers.rst import Parser
+    from docutils.utils import new_document
+    from docutils.frontend import OptionParser
+    import sphinxcontrib.plantuml as scp
+    from doxtr_roadmap.directive import RoadmapDirective
+
+    config = SimpleNamespace(
+        extensions=[],
+        doxtr_color_scheme="light",
+        doxtr_roadmap_figure=False,
+    )
+    app = SimpleNamespace(builder=SimpleNamespace(name="epub", format="epub"), config=config)
+    env = SimpleNamespace(
+        config=config,
+        app=app,
+        srcdir=str(tmp_path),
+        docname="rm_png",
+        doc2path=lambda dn, base=None: "rm_png.rst",
+    )
+    doc = new_document("rm_png.rst", OptionParser(components=(Parser,)).get_default_values())
+    doc.settings.env = env
+    state = MagicMock()
+    state.document = doc
+
+    d_png = RoadmapDirective(
+        name="roadmap",
+        arguments=[],
+        options={"html-format": "png"},
+        content=["section,name,start,end", "Work,Task A,2026-01-01,2026-02-01"],
+        lineno=1,
+        content_offset=0,
+        block_text=".. roadmap::",
+        state=state,
+        state_machine=MagicMock(),
+    )
+    d_png.add_name = MagicMock()
+    out_nodes = d_png.run()
+    puml = next(c for c in out_nodes if isinstance(c, scp.plantuml))
+    assert puml.get("html_format") == "png"
+
+
+def test_mark_roadmap_dark_ready_registers_png_and_svg():
+    from types import SimpleNamespace
+    from doxtr_roadmap.directive import _mark_roadmap_dark_ready
+
+    env = SimpleNamespace(config=SimpleNamespace(doxtr_color_scheme="dark", doxtr_dark_mode=True))
+    _mark_roadmap_dark_ready(None, env, "plantuml-abc123.png", epub_skip=False)
+    assert "plantuml-abc123.png" in env._doxtr_dark_substituted
+    assert "plantuml-abc123.svg" in env._doxtr_dark_substituted
+

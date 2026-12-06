@@ -5,6 +5,19 @@ All notable changes to `doxtr-roadmap` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] — 2026-12-06
+
+### Changed & Fixed
+
+- **Vector SVG default for EPUB3 builds.** Automatically default `html_format` to `svg_img` on EPUB builds unless explicitly configured, and register both `.png` and `.svg` variants with `doxtr-epub-theme-core` for seamless Apple Books `auto` light/dark switching.
+
+## [0.4.0] — 2026-12-02
+
+### Added & Changed
+
+- **Universal spreadsheet format support via `doxtr-data-core`.** Support `.csv`, `.tsv`, `.xlsx`, `.xlsm`, `.ods`, `.fods`, and RST table sources using the shared `doxtr-data-core` period, query, tag, and xlink backend.
+- **Apple Books EPUB dark-mode diagram integration.** Register dual light/dark generated images with `doxtr-epub-theme-core`.
+
 ## [0.3.0] — 2026-11-30 — Universal doxtr-theme-core Interop
 
 ### Added

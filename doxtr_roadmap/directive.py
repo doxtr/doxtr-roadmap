@@ -5,6 +5,7 @@ CSV parsing, tag filtering, link resolution, style adaptation, PlantUML
 generation, and the sphinxcontrib.plantuml node construction.
 """
 
+import copy
 import csv
 import glob
 import hashlib
@@ -23,7 +24,7 @@ from .generator import _LEGEND_POSITIONS as _LEGEND_POSITION_KEYWORDS
 from .generator import normalize_legend as _normalize_legend
 from . import period_expr
 from .file_options import split_spec_and_options, parse_file_options, FileOptionError
-from .theme_adapter import get_effective_style
+from .theme_adapter import _theme_core_loaded, get_effective_style
 from .link_resolver import LinkResolver
 from .color_resolver import ColorResolver
 from .tags import parse_tag_list, parse_row_tags, parse_nested_tags, row_matches_filter
@@ -75,7 +76,14 @@ def _resolve_row_resolver(dotted):
     return period_expr._load_hook(dotted)
 
 
-def _build_color_resolver(dotted, config, frame_delta):
+def _build_color_resolver(
+    dotted,
+    config,
+    frame_delta,
+    *,
+    force_dark: bool = False,
+    fallback_resolver=None,
+):
     """Resolve the colour-engine callable for a directive.
 
     ``dotted`` is the value of ``doxtr_roadmap_color_resolver`` (config key
@@ -102,6 +110,10 @@ def _build_color_resolver(dotted, config, frame_delta):
         The Sphinx ``config`` object, passed to the factory.
     frame_delta:
         Frame brightness delta (percent), passed to the factory.
+    force_dark:
+        Force dark palette resolution when supported.
+    fallback_resolver:
+        Callable to reuse when a custom factory does not accept ``force_dark``.
 
     Returns
     -------
@@ -109,9 +121,54 @@ def _build_color_resolver(dotted, config, frame_delta):
         The resolver callable ``(expr, default_done, default_frame) -> (done, frame)``.
     """
     if not dotted:
-        return ColorResolver.from_config(config, frame_delta).resolve
+        return ColorResolver.from_config(config, frame_delta, force_dark=force_dark).resolve
     factory = period_expr._load_hook(dotted)
+    if force_dark:
+        if _renderer_accepts(factory, "force_dark"):
+            return factory(config, frame_delta, force_dark=True)
+        if fallback_resolver is not None:
+            return fallback_resolver
     return factory(config, frame_delta)
+
+
+def _mark_roadmap_dark_ready(sphinx_app, env, png_name, *, epub_skip: bool = False):
+    """Register *png_name* as already-themed for PDF (and .svg companion for HTML/EPUB)."""
+    svg_name = Path(png_name).with_suffix(".svg").name
+    if sphinx_app is not None:
+        try:
+            from doxtr_pdf_theme_core import mark_image_dark_ready
+        except ImportError:
+            pass  # theme-core not installed — skip registration silently
+        else:
+            try:
+                mark_image_dark_ready(sphinx_app, png_name)
+            except Exception:
+                logger.debug(
+                    "[doxtr-roadmap] mark_image_dark_ready(%r) failed; "
+                    "dark PNG exclusion skipped",
+                    png_name,
+                    exc_info=True,
+                )
+    if epub_skip and env is not None:
+        skip_set = getattr(env, "_doxtr_epub_image_skip", None)
+        if not isinstance(skip_set, set):
+            skip_set = set(skip_set or ())
+        skip_set.add(png_name)
+        skip_set.add(svg_name)
+        env._doxtr_epub_image_skip = skip_set
+    if not epub_skip and env is not None:
+        cfg = getattr(env, "config", None)
+        dark_active = False
+        if cfg is not None:
+            raw_scheme = str(getattr(cfg, "doxtr_color_scheme", "auto") or "auto").strip().lower()
+            dark_active = raw_scheme == "dark" or bool(getattr(cfg, "doxtr_dark_mode", False))
+        if dark_active:
+            marked = getattr(env, "_doxtr_dark_substituted", None)
+            if not isinstance(marked, set):
+                marked = set(marked or ())
+            marked.add(png_name)
+            marked.add(svg_name)
+            env._doxtr_dark_substituted = marked
 
 
 def _renderer_accepts(render, param_name):
@@ -293,6 +350,33 @@ def _float_validator(argument):
         return float(argument.strip())
     except (ValueError, AttributeError):
         raise ValueError(f"Expected a float value, got {argument!r}")
+
+
+def _format_validator(argument):
+    """Validator for the :format: data-source format option."""
+    return directives.choice(
+        argument,
+        ("auto", "grid", "simple", "list", "csv", "tsv", "xlsx", "xlsm", "ods", "fods", "rst"),
+    )
+
+
+def _unmerge_fill_validator(argument):
+    """Validator for the :unmerge-fill: merged-cell expansion option."""
+    return directives.choice(argument, ("repeat", "empty"))
+
+
+def _evaluate_formulas_validator(argument):
+    """Validator for the :evaluate-formulas: spreadsheet option."""
+    if argument is None or argument.strip() == "":
+        return True
+    val = argument.strip().lower()
+    if val in ("true", "1", "yes", "on"):
+        return True
+    if val in ("false", "0", "no", "off"):
+        return False
+    raise ValueError(
+        f":evaluate-formulas: value must be 'true' or 'false' (got {argument!r})"
+    )
 
 
 def _html_format_validator(argument):
@@ -544,6 +628,19 @@ class RoadmapDirective(Directive):
     optional_arguments = 0
     option_spec = {
         "file":           directives.unchanged,
+        "url":            directives.uri,
+        "format":         _format_validator,
+        "sheet":          directives.unchanged,
+        "cell-range":     directives.unchanged,
+        "evaluate-formulas": _evaluate_formulas_validator,
+        "header-rows":    directives.nonnegative_int,
+        "header":         directives.unchanged,
+        "delim":          directives.unchanged,
+        "quote":          directives.unchanged,
+        "escape":         directives.unchanged,
+        "keepspace":      directives.flag,
+        "encoding":       directives.encoding,
+        "unmerge-fill":   _unmerge_fill_validator,
         "title":          directives.unchanged,
         "scale":          lambda x: directives.choice(
                               x, ("daily", "weekly", "monthly")
@@ -591,70 +688,144 @@ class RoadmapDirective(Directive):
             )
             return [error_node]
 
-    def _run(self, env):
-        """Inner run — may raise ValueError / csv.Error on bad input."""
-        # ---- 1. Build effective config ----
-        effective_config = get_effective_style(env.config)
-
-        # Apply directive-level overrides on top
+    def _apply_directive_style_overrides(self, effective_config):
+        """Apply directive-level style options onto *effective_config*."""
         if "title" in self.options:
             effective_config["default_title"] = self.options["title"]
         if "scale" in self.options:
             effective_config["default_scale"] = self.options["scale"]
-        # :clean-style: overrides global clean_style for this directive instance
-        # (value is True/False from _clean_style_validator, or absent if not given)
         if "clean-style" in self.options:
             effective_config["clean_style"] = self.options["clean-style"]
-        # :collision-detection: overrides global collision_detection per chart
         if "collision-detection" in self.options:
             effective_config["collision_detection"] = self.options["collision-detection"]
-        # :collision-char-width-factor: per-chart label-width tuning
         if "collision-char-width-factor" in self.options:
             effective_config["collision_char_width_factor"] = (
                 self.options["collision-char-width-factor"]
             )
-        # :column-zoom: per-chart gantt column width multiplier
         if "column-zoom" in self.options:
             effective_config["column_zoom"] = self.options["column-zoom"]
-        # :html-format: / :latex-format: per-chart PlantUML output format
-        # overrides (fall back to the doxtr config value, then to the
-        # sphinxcontrib.plantuml global setting when neither is set).
         if "html-format" in self.options:
             effective_config["html_format"] = self.options["html-format"]
         if "latex-format" in self.options:
             effective_config["latex_format"] = self.options["latex-format"]
-        # close-weekends flag just means True; handled in step 5
-
-        # :link-appendix: / :link-appendix-title: per-chart overrides
         if "link-appendix" in self.options:
             effective_config["link_appendix"] = self.options["link-appendix"]
         if "link-appendix-title" in self.options:
             effective_config["link_appendix_title"] = self.options["link-appendix-title"]
-
-        # :legend: per-chart override (dict from the validator, or False to
-        # suppress a globally-configured legend).
         if "legend" in self.options:
             legend_opt = self.options["legend"]
             effective_config["legend"] = legend_opt if legend_opt else None
+
+    def _build_plantuml_node(self, env, puml_string, title, effective_config):
+        """Construct a ``sphinxcontrib.plantuml`` node and compute its PNG filename."""
+        import sphinxcontrib.plantuml as scp
+
+        node = scp.plantuml(self.block_text, uml=puml_string)
+        node["alt"] = title
+        relfn = env.doc2path(env.docname, base=None)
+        node["incdir"] = os.path.dirname(relfn)
+        node["filename"] = os.path.split(relfn)[1]
+
+        key = hashlib.sha1()
+        key.update(node["incdir"].encode("utf-8"))
+        key.update(_PLANTUML_HASH_SEP)
+        key.update(node["uml"].encode("utf-8"))
+        png_name = f"{_PLANTUML_FNAME_PREFIX}{key.hexdigest()}.png"
+
+        if "width" in self.options:
+            node["width"] = self.options["width"]
+        html_fmt = effective_config.get("html_format")
+        if html_fmt:
+            node["html_format"] = html_fmt
+        latex_fmt = effective_config.get("latex_format")
+        if latex_fmt:
+            node["latex_format"] = latex_fmt
+
+        return node, png_name
+
+    def _get_reader_options(self) -> dict:
+        """Extract tabular/spreadsheet reader options set on this directive."""
+        opts = {}
+        if "format" in self.options:
+            opts["format"] = self.options["format"]
+        if "sheet" in self.options:
+            opts["sheet"] = self.options["sheet"]
+        if "cell-range" in self.options:
+            opts["cell_range"] = self.options["cell-range"]
+        if "evaluate-formulas" in self.options:
+            opts["evaluate_formulas"] = self.options["evaluate-formulas"]
+        if "header-rows" in self.options:
+            opts["header_rows"] = self.options["header-rows"]
+        if "header" in self.options:
+            opts["header"] = self.options["header"]
+        if "delim" in self.options:
+            opts["delimiter"] = self.options["delim"]
+        if "quote" in self.options:
+            opts["quotechar"] = self.options["quote"]
+        if "escape" in self.options:
+            opts["escapechar"] = self.options["escape"]
+        if "keepspace" in self.options:
+            opts["keepspace"] = True
+        if "encoding" in self.options:
+            opts["encoding"] = self.options["encoding"]
+        if "unmerge-fill" in self.options:
+            opts["unmerge_fill"] = self.options["unmerge-fill"]
+        return opts
+
+    def _run(self, env):
+        """Inner run — may raise ValueError / csv.Error on bad input."""
+        # ---- 1. Build effective config ----
+        effective_config = get_effective_style(env.config)
+        self._apply_directive_style_overrides(effective_config)
 
         # ---- 2. Load items ----
         # *items* are the rows that will be rendered as bars.  *lookup_items*
         # additionally include rows from norender files so that a named
         # :period: / :start: / :end: can still resolve against a
         # reference-only file that is not drawn.
+        reader_options = self._get_reader_options()
         file_opt = self.options.get("file")
+        url_opt = self.options.get("url")
+        if file_opt and url_opt:
+            raise ValueError(
+                "Cannot specify both :file: and :url: on .. roadmap::."
+            )
         if file_opt:
             items, lookup_items = self._load_from_file_option(
-                env, file_opt, effective_config
+                env, file_opt, effective_config, reader_options=reader_options
             )
+        elif url_opt:
+            items = csv_parser.load_items_from_url(
+                url_opt,
+                format=reader_options.get("format", "auto"),
+                encoding=reader_options.get("encoding", "utf-8-sig"),
+                delimiter=reader_options.get("delimiter"),
+                quotechar=reader_options.get("quotechar", '"'),
+                escapechar=reader_options.get("escapechar"),
+                keepspace=bool(reader_options.get("keepspace", False)),
+                header=reader_options.get("header"),
+                header_rows=reader_options.get("header_rows"),
+                unmerge_fill=reader_options.get("unmerge_fill", "repeat"),
+            )
+            lookup_items = items
         else:
             content_text = "\n".join(self.content)
             if not content_text.strip():
                 raise ValueError(
-                    ".. roadmap:: requires either a :file: option or an "
-                    "inline CSV body."
+                    ".. roadmap:: requires either a :file: option, a :url: "
+                    "option, or an inline data body."
                 )
-            items = csv_parser.load_items_from_string(content_text)
+            items = csv_parser.load_items_from_string(
+                content_text,
+                format=reader_options.get("format", "auto"),
+                delimiter=reader_options.get("delimiter"),
+                quotechar=reader_options.get("quotechar", '"'),
+                escapechar=reader_options.get("escapechar"),
+                keepspace=bool(reader_options.get("keepspace", False)),
+                header=reader_options.get("header"),
+                header_rows=reader_options.get("header_rows"),
+                unmerge_fill=reader_options.get("unmerge_fill", "repeat"),
+            )
             lookup_items = items
 
         # ---- 2b. Resolve period references in start/end cells ----
@@ -920,6 +1091,10 @@ class RoadmapDirective(Directive):
             effective_config.get("color_resolver"), env.config, frame_delta
         )
 
+        # Preserve unresolved legend spec for dual light/dark EPUB rendering before
+        # _resolve_legend_colors rewrites semantic tokens in place.
+        raw_legend_cfg = copy.deepcopy(effective_config.get("legend"))
+
         # Resolve dd: semantic colours in the legend body so the generator
         # only ever emits concrete #hex (kept theme-agnostic).
         legend_cfg = effective_config.get("legend")
@@ -961,81 +1136,86 @@ class RoadmapDirective(Directive):
             )
         puml_string = render(**render_kwargs)
 
-        # ---- 8. Construct plantuml node ----
-        import os
-        import sphinxcontrib.plantuml as scp
-        node = scp.plantuml(self.block_text, uml=puml_string)
-        node["alt"] = title
-        # sphinxcontrib.plantuml requires 'incdir' and 'filename' on the node
-        # so it can hash the node correctly; we set them to the document's path.
-        relfn = env.doc2path(env.docname, base=None)
-        node["incdir"] = os.path.dirname(relfn)
-        node["filename"] = os.path.split(relfn)[1]
+        # Resolve active builder once for EPUB dual-mode check and link appendix.
+        import warnings as _w2
+        with _w2.catch_warnings():
+            _w2.simplefilter("ignore")
+            _builder = getattr(sphinx_app, "builder", None)
+        bname = getattr(_builder, "name", "") or ""
+        bfmt = getattr(_builder, "format", "") or ""
 
-        # ---- 8a. Dark mode: mark our generated PNG as already-dark-themed ----
-        # In dark mode the theme adapter emitted dark-appropriate colours into
-        # puml_string (dark background, light labels, dark palette bars). The
-        # resulting PlantUML PNG is therefore already correct for the dark page
-        # and must NOT be re-processed by theme-core's dark image pipeline:
-        # a dark, largely-achromatic Gantt would be misclassified as grayscale
-        # line-art and remapped (black->text / white->page), inverting its
-        # colours to a light grey.
-        #
-        # We cannot use a filename glob (sphinxcontrib.plantuml writes ALL
-        # diagrams as plantuml-<hash>.png, including hand-authored ones that DO
-        # need recolouring). Instead we compute the exact output filename the
-        # same way sphinxcontrib.plantuml does -- sha1(incdir + '\0' + uml) --
-        # and register only that basename via theme-core's public API. This is
-        # a no-op when theme-core is absent, dark mode is off, or
-        # sphinx_app is None.
-        #
-        # hashlib is stdlib and cannot fail, so compute the hash unconditionally
-        # outside any try block. Only the theme-core import and API call are
-        # guarded: ImportError → theme-core absent (silent); other Exception
-        # → unexpected API break, logged at DEBUG so it is diagnosable.
-        _key = hashlib.sha1()
-        _key.update(node["incdir"].encode("utf-8"))
-        _key.update(_PLANTUML_HASH_SEP)
-        _key.update(node["uml"].encode("utf-8"))
-        _dark_png_name = f"{_PLANTUML_FNAME_PREFIX}{_key.hexdigest()}.png"
-        if sphinx_app is not None:
-            try:
-                from doxtr_pdf_theme_core import mark_image_dark_ready
-            except ImportError:
-                pass  # theme-core not installed — skip registration silently
-            else:
-                try:
-                    mark_image_dark_ready(sphinx_app, _dark_png_name)
-                except Exception:
-                    logger.debug(
-                        "[doxtr-roadmap] mark_image_dark_ready(%r) failed; "
-                        "dark PNG exclusion skipped",
-                        _dark_png_name,
-                        exc_info=True,
-                    )
-        # :width: forces the rendered image to fill a specific width in HTML
-        # and PDF (sphinxcontrib.plantuml maps this to style width / adjustbox).
-        # Apply width to the INNER plantuml node before any figure wrapping.
-        if "width" in self.options:
-            node["width"] = self.options["width"]
+        # Default to vector SVG in EPUB builds when no explicit html_format is set
+        if bname.lower().startswith("epub") and not effective_config.get("html_format"):
+            effective_config["html_format"] = "svg_img"
 
-        # PlantUML output-format overrides.  sphinxcontrib.plantuml checks the
-        # node's 'html_format' / 'latex_format' attributes first and only falls
-        # back to the global plantuml_output_format / plantuml_latex_output_format
-        # when they are absent.  We therefore set them on the node ONLY when an
-        # override is configured (per-directive option or doxtr config value);
-        # leaving them unset preserves the project-wide PlantUML defaults so a
-        # 'normal' .. uml:: block and a roadmap can render in different formats.
-        html_fmt = effective_config.get("html_format")
-        if html_fmt:
-            node["html_format"] = html_fmt
-        latex_fmt = effective_config.get("latex_format")
-        if latex_fmt:
-            node["latex_format"] = latex_fmt
+        # ---- 8. Construct plantuml node(s) ----
+        node, _diagram_png_name = self._build_plantuml_node(
+            env, puml_string, title, effective_config
+        )
+
+        raw_scheme = str(
+            getattr(env.config, "doxtr_color_scheme", "auto") or "auto"
+        ).strip().lower()
+        is_dark_forced = raw_scheme == "dark" or bool(
+            getattr(env.config, "doxtr_dark_mode", False)
+        )
+        epub_auto_dual = (
+            bname.lower().startswith("epub")
+            and hasattr(env.config, "doxtr_epub_dark_images")
+            and bool(getattr(env.config, "doxtr_epub_dark_images", True))
+            and raw_scheme == "auto"
+            and not is_dark_forced
+            and _theme_core_loaded(env.config)
+        )
+
+        if epub_auto_dual:
+            effective_config_dark = get_effective_style(env.config, force_dark=True)
+            self._apply_directive_style_overrides(effective_config_dark)
+            if not effective_config_dark.get("html_format"):
+                effective_config_dark["html_format"] = "svg_img"
+            frame_delta_dark = effective_config_dark.get("bar", {}).get(
+                "frame_brightness_delta", 30
+            )
+            color_resolver_dark = _build_color_resolver(
+                effective_config_dark.get("color_resolver"),
+                env.config,
+                frame_delta_dark,
+                force_dark=True,
+                fallback_resolver=color_resolver,
+            )
+            if raw_legend_cfg:
+                effective_config_dark["legend"] = self._resolve_legend_colors(
+                    copy.deepcopy(raw_legend_cfg), color_resolver_dark
+                )
+            dark_render_kwargs = dict(render_kwargs)
+            dark_render_kwargs["config"] = effective_config_dark
+            if _renderer_accepts(render, "color_resolver"):
+                dark_render_kwargs["color_resolver"] = color_resolver_dark
+            puml_string_dark = render(**dark_render_kwargs)
+            dark_node, _dark_pair_png_name = self._build_plantuml_node(
+                env, puml_string_dark, title, effective_config_dark
+            )
+            for cls_node, cls_name in (
+                (node, "doxtr-img-light"),
+                (dark_node, "doxtr-img-dark"),
+            ):
+                classes = cls_node.get("classes")
+                if classes is None:
+                    classes = []
+                    cls_node["classes"] = classes
+                if cls_name not in classes:
+                    classes.append(cls_name)
+            _mark_roadmap_dark_ready(sphinx_app, env, _diagram_png_name, epub_skip=True)
+            _mark_roadmap_dark_ready(sphinx_app, env, _dark_pair_png_name, epub_skip=True)
+            diagram_nodes = [node, dark_node]
+        else:
+            # ---- 8a. Dark mode: mark our generated PNG as already-dark-themed ----
+            _mark_roadmap_dark_ready(sphinx_app, env, _diagram_png_name, epub_skip=False)
+            diagram_nodes = [node]
 
         # ---- 8b. Optionally wrap in a figure node ----
         # Mirror the sphinxcontrib.plantuml idiom exactly:
-        # nodes.figure('', plantuml_node) + nodes.caption + add_name.
+        # nodes.figure('', *diagram_nodes) + nodes.caption + add_name.
         # Triggers: explicit :caption:, :align:, or global doxtr_roadmap_figure=True.
         explicit_caption = "caption" in self.options
         has_align = "align" in self.options
@@ -1053,12 +1233,6 @@ class RoadmapDirective(Directive):
         else:
             appendix_mode = mode  # "list" or "footnote"
 
-        import warnings as _w2
-        with _w2.catch_warnings():
-            _w2.simplefilter("ignore")
-            _builder = getattr(sphinx_app, "builder", None)
-        bname = getattr(_builder, "name", "") or ""
-        bfmt  = getattr(_builder, "format", "") or ""
         allowed = effective_config.get("link_appendix_builders", ["latex"])
         if allowed == "all" or (isinstance(allowed, list) and "*" in allowed):
             appendix_allowed_for_builder = True
@@ -1088,7 +1262,7 @@ class RoadmapDirective(Directive):
                 # title is the default for any figure wrap (including align-only)
                 caption_text = title
 
-            figure = docutils_nodes.figure("", node)
+            figure = docutils_nodes.figure("", *diagram_nodes)
             if has_align:
                 figure["align"] = self.options["align"]
 
@@ -1218,23 +1392,25 @@ class RoadmapDirective(Directive):
 
             # Register cross-reference name (reads self.options['name'] if set)
             self.add_name(figure)
-            node = figure
+            result_nodes = [figure]
+        else:
+            result_nodes = list(diagram_nodes)
 
         # ---- 9. Optionally build link appendix ----
         # Skip if mode is off or builder not allowed
         if not appendix_mode or not appendix_allowed_for_builder:
-            return [node]
+            return result_nodes
 
         # If footnote-in-caption applied, the appendix was already embedded;
         # skip the standalone appendix block.
         if footnote_in_caption:
-            return [node]
+            return result_nodes
 
         appendix_title = effective_config.get("link_appendix_title", "Links")
         appendix_nodes = self._build_link_appendix(
             items, resolver.resolve, appendix_mode, appendix_title
         )
-        return [node] + appendix_nodes
+        return result_nodes + appendix_nodes
 
     # ------------------------------------------------------------------
     # Dynamic period-expression support
@@ -1309,10 +1485,34 @@ class RoadmapDirective(Directive):
             abspath = period_expr._resolve_calendar_file(spec_file, ctx)
             opts_by_path[os.path.abspath(abspath)] = file_opts
 
-        def _load_calendar(abspath):
-            return self._load_calendar_rows(
-                abspath, opts_by_path.get(os.path.abspath(abspath))
-            )
+        def _load_calendar(abspath, spec=None):
+            spec_dict = dict(spec) if isinstance(spec, dict) else {}
+            file_opts = opts_by_path.get(os.path.abspath(abspath))
+            if file_opts is not None:
+                if "sheet" not in spec_dict and file_opts.sheet is not None:
+                    spec_dict["sheet"] = file_opts.sheet
+                if "cell_range" not in spec_dict and file_opts.cell_range is not None:
+                    spec_dict["cell_range"] = file_opts.cell_range
+                if "format" not in spec_dict and file_opts.format is not None:
+                    spec_dict["format"] = file_opts.format
+                if (
+                    "evaluate_formulas" not in spec_dict
+                    and file_opts.evaluate_formulas is not None
+                ):
+                    spec_dict["evaluate_formulas"] = file_opts.evaluate_formulas
+                if "header_rows" not in spec_dict and file_opts.header_rows is not None:
+                    spec_dict["header_rows"] = file_opts.header_rows
+            fmt = str(spec_dict.get("format") or "").lower()
+            ext = Path(abspath).suffix.lower()
+            has_sheet_opts = bool(spec_dict.get("sheet") or spec_dict.get("cell_range"))
+            if has_sheet_opts or (fmt and fmt != "csv") or ext not in ("", ".csv"):
+                ignore_cols = getattr(file_opts, "ignore_columns", ()) or ()
+                return period_expr.load_calendar_file(
+                    abspath,
+                    spec=spec_dict,
+                    ignore_columns=ignore_cols,
+                )
+            return self._load_calendar_rows(abspath, file_opts)
 
         ctx.load_calendar = _load_calendar
         return ctx
@@ -1435,23 +1635,29 @@ class RoadmapDirective(Directive):
         calendars = (expr_ctx.config or {}).get("period_calendars") or {}
         seen_paths: set = set()
         for key, spec in calendars.items():
-            spec_file = spec if isinstance(spec, str) else (
-                spec.get("file") if isinstance(spec, dict) else None
+            spec_dict = {"file": spec} if isinstance(spec, str) else (
+                dict(spec) if isinstance(spec, dict) else {}
             )
+            spec_file = spec_dict.get("file")
             if not spec_file:
                 continue
-            section = None
-            if isinstance(spec, dict):
-                section = spec.get("section")
+            section = spec_dict.get("section")
             try:
                 abspath = period_expr._resolve_calendar_file(spec_file, expr_ctx)
                 abspath = os.path.abspath(abspath)
-                if abspath in seen_paths:
+                target_key = (
+                    abspath,
+                    str(spec_dict.get("sheet") or ""),
+                    str(spec_dict.get("cell_range") or ""),
+                )
+                if target_key in seen_paths:
                     continue
-                seen_paths.add(abspath)
+                seen_paths.add(target_key)
                 if expr_ctx.load_calendar is None:
                     continue
-                rows = expr_ctx.load_calendar(abspath)
+                rows = period_expr._invoke_calendar_loader(
+                    expr_ctx.load_calendar, abspath, spec_dict
+                )
             except (OSError, csv.Error, ValueError,
                     period_expr.PeriodExprError) as exc:
                 # Non-fatal: a broken/unreadable calendar must not block name
@@ -1599,31 +1805,32 @@ class RoadmapDirective(Directive):
     # Multi-file / glob file loading
     # ------------------------------------------------------------------
 
-    def _load_from_file_option(self, env, file_opt: str, effective_config: dict) -> list:
+    def _load_from_file_option(
+        self,
+        env,
+        file_opt: str,
+        effective_config: dict,
+        reader_options: Optional[dict] = None,
+    ) -> tuple:
         """Resolve, glob-expand, and load the ``:file:`` option value.
 
-        *file_opt* is the raw option string — one or more CSV path specs
-        separated by whitespace and/or commas.  Each spec may contain glob
-        metacharacters (``*``, ``?``, ``[``).
+        *file_opt* is the raw option string — one or more file/glob specs
+        (``.csv``, ``.tsv``, ``.xlsx``, ``.xlsm``, ``.ods``, ``.fods``,
+        ``.rst``, ``.rsti``) separated by whitespace and/or commas outside
+        ``[...]`` brackets.  Each spec may contain glob metacharacters
+        (``*``, ``?``, ``[``) and a trailing ``[...]`` per-file options block.
 
         Resolution order per spec
         -------------------------
-        1. Try ``<srcdir>/<doc_dir>/<spec>`` (relative to document).
-        2. Try ``<srcdir>/<spec>`` (relative to srcdir).
+        1. Absolute path (or absolute glob pattern) directly.
+        2. ``<srcdir>/<doc_dir>/<spec>`` (relative to document).
+        3. ``<srcdir>/<spec>`` (relative to srcdir).
 
-        For each base directory the spec is treated as a glob pattern.  If
-        neither base yields any matches for a given spec, a :exc:`ValueError`
-        is raised listing all specs tried.
-
-        Matching files are collected in spec order; within each glob match the
-        results are sorted lexicographically.  Duplicate paths (a file matched
-        by more than one spec) are de-duplicated while preserving first-seen
-        order.
-
-        :meth:`env.note_dependency` is called for every resolved file so that
-        Sphinx rebuilds the page when any of those files change.  Adding a
-        *new* file matching a glob pattern is not detected automatically by
-        ``note_dependency``; a clean rebuild is required in that case.
+        Matching targets are collected in spec order; within each glob match
+        the results are sorted lexicographically.  Exact duplicate targets
+        ``(path, sheet, cell_range, format)`` are de-duplicated while preserving
+        first-seen order so multiple sheets or ranges from the same workbook
+        can be combined freely.
 
         Parameters
         ----------
@@ -1631,17 +1838,17 @@ class RoadmapDirective(Directive):
             Sphinx ``BuildEnvironment``.
         file_opt:
             Raw ``:file:`` option string.
+        effective_config:
+            Merged roadmap configuration dictionary.
+        reader_options:
+            Optional directive-level reader defaults layered underneath
+            per-file ``[...]`` overrides.
 
         Returns
         -------
         tuple
             ``(items, lookup_items)`` — both parsed sections lists from
-            :func:`csv_parser.load_items_from_files`.  *items* honours per-file
-            ``norender`` (reference-only files contribute no rendered bars);
-            *lookup_items* additionally includes those files' rows so a named
-            ``:period:`` / ``:start:`` / ``:end:`` can still resolve against a
-            reference-only file.  When no ``norender`` file is present the two
-            are the same list object.
+            :func:`csv_parser.load_items_from_files`.
 
         Raises
         ------
@@ -1650,14 +1857,7 @@ class RoadmapDirective(Directive):
         """
         import glob as _glob
 
-        # Split on commas and whitespace, but NOT inside a trailing option
-        # bracket (so "a.csv[ignore=section,link] b.csv" splits into two
-        # specs, keeping the comma inside the bracket intact).  This handles:
-        #   "a.csv b.csv"  → ["a.csv", "b.csv"]
-        #   "a.csv, b.csv" → ["a.csv", "b.csv"]
-        #   "sprints/*.csv" → ["sprints/*.csv"]
-        #   "a.csv[ignore=x,y] b.csv[norender]"
-        #     → ["a.csv[ignore=x,y]", "b.csv[norender]"]
+        ropts = dict(reader_options) if reader_options is not None else {}
         raw_specs = _split_file_specs(file_opt)
 
         # Columns the user is allowed to suppress via a per-file ignore= option.
@@ -1669,9 +1869,10 @@ class RoadmapDirective(Directive):
         base_doc = Path(env.srcdir) / doc_dir   # document-relative base
         base_src = Path(env.srcdir)             # srcdir-relative base
 
-        resolved_paths: list = []  # ordered, deduped
+        resolved_paths: list = []    # ordered, deduped targets
         resolved_options: list = []  # parallel to resolved_paths
-        seen_paths: set = set()
+        seen_targets: set = set()
+        noted_paths: set = set()
 
         unmatched_specs: list = []
 
@@ -1685,28 +1886,55 @@ class RoadmapDirective(Directive):
             except FileOptionError as exc:
                 raise ValueError(f":file: spec {spec!r}: {exc}")
 
-            matches: list = []
+            eff_sheet = (
+                file_opts.sheet
+                if file_opts.sheet is not None
+                else ropts.get("sheet")
+            )
+            eff_range = (
+                file_opts.cell_range
+                if file_opts.cell_range is not None
+                else ropts.get("cell_range")
+            )
+            eff_fmt = (
+                file_opts.format
+                if file_opts.format is not None
+                else ropts.get("format")
+            )
 
-            # Try document-relative base first, then srcdir base.
-            for base in (base_doc, base_src):
-                raw_matches = sorted(_glob.glob(str(base / filename)))
-                if raw_matches:
-                    for m in raw_matches:
-                        p = Path(m).resolve()
-                        if p not in seen_paths:
-                            seen_paths.add(p)
-                            resolved_paths.append(p)
-                            # Options attach to every file the glob matched.
-                            resolved_options.append(file_opts)
-                    matches = raw_matches
-                    break  # found at this base; do not try next
+            spec_path = Path(filename)
+            raw_matches: list = []
+            if spec_path.is_absolute():
+                raw_matches = sorted(_glob.glob(str(spec_path)))
+                if not raw_matches and spec_path.is_file():
+                    raw_matches = [str(spec_path)]
+            else:
+                # Try document-relative base first, then srcdir base.
+                for base in (base_doc, base_src):
+                    found = sorted(_glob.glob(str(base / filename)))
+                    if found:
+                        raw_matches = found
+                        break  # found at this base; do not try next
 
-            if not matches:
+            if raw_matches:
+                for m in raw_matches:
+                    p = Path(m).resolve()
+                    dedup_key = (
+                        p,
+                        "" if eff_sheet is None else str(eff_sheet),
+                        "" if eff_range is None else str(eff_range),
+                        "" if eff_fmt is None else str(eff_fmt),
+                    )
+                    if dedup_key not in seen_targets:
+                        seen_targets.add(dedup_key)
+                        resolved_paths.append(p)
+                        # Options attach to every file the glob matched.
+                        resolved_options.append(file_opts)
+            else:
                 unmatched_specs.append(filename)
 
         if not resolved_paths:
             specs_str = ", ".join(repr(s) for s in raw_specs)
-            tried_str = ", ".join(repr(s) for s in unmatched_specs)
             raise ValueError(
                 f"CSV file(s) not found: {specs_str} "
                 f"(no files matched; tried relative to document and srcdir)"
@@ -1722,14 +1950,18 @@ class RoadmapDirective(Directive):
                     f"(resolved relative to document and srcdir)"
                 )
 
-        # Register all resolved files as dependencies.
+        # Register all resolved files as dependencies (once per unique path).
         for p in resolved_paths:
-            env.note_dependency(str(p))
+            if p not in noted_paths:
+                noted_paths.add(p)
+                env.note_dependency(str(p))
 
         # Rendered items honour per-file norender (those files contribute no
         # bars).  Lookup items additionally include norender files' rows so a
         # named :period: can resolve against a reference-only file.
-        items = csv_parser.load_items_from_files(resolved_paths, resolved_options)
+        items = csv_parser.load_items_from_files(
+            resolved_paths, resolved_options, reader_options=ropts
+        )
 
         has_norender = any(
             getattr(o, "norender", False) for o in resolved_options
@@ -1744,7 +1976,7 @@ class RoadmapDirective(Directive):
                 for o in resolved_options
             ]
             lookup_items = csv_parser.load_items_from_files(
-                resolved_paths, lookup_options
+                resolved_paths, lookup_options, reader_options=ropts
             )
 
         return items, lookup_items

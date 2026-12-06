@@ -115,6 +115,61 @@ def test_parse_configurable_ignorable_set():
     assert o.ignore_columns == frozenset({"section"})
 
 
+def test_parse_spreadsheet_and_reader_options():
+    o = parse_file_options(
+        "sheet=PI Rhythm; cell-range=A1:H20; format=XLSX; delim=tab; "
+        "header-rows=2; encoding=latin-1; evaluate-formulas=false; "
+        "unmerge-fill=empty; ignore=tags,link; norender",
+        IGNORABLE,
+    )
+    assert o.sheet == "PI Rhythm"
+    assert o.cell_range == "A1:H20"
+    assert o.format == "xlsx"
+    assert o.delimiter == "tab"
+    assert o.header_rows == 2
+    assert o.encoding == "latin-1"
+    assert o.evaluate_formulas is False
+    assert o.unmerge_fill == "empty"
+    assert o.ignore_columns == frozenset({"tags", "link"})
+    assert o.norender is True
+
+
+def test_parse_range_alias_and_zero_sheet_index():
+    o = parse_file_options("sheet=0; range=B2:E10; evaluate-formulas=yes", IGNORABLE)
+    assert o.sheet == "0"
+    assert o.cell_range == "B2:E10"
+    assert o.evaluate_formulas is True
+
+
+@pytest.mark.parametrize(
+    "bad_opt",
+    [
+        "sheet=",
+        "cell-range=",
+        "range=   ",
+        "format=parquet",
+        "format=",
+        "delim=",
+        "header-rows=-1",
+        "header-rows=abc",
+        "encoding=",
+        "evaluate-formulas=maybe",
+        "unmerge-fill=filldown",
+    ],
+)
+def test_parse_invalid_reader_options_rejected(bad_opt):
+    with pytest.raises(FileOptionError):
+        parse_file_options(bad_opt, IGNORABLE)
+
+
+def test_file_options_replace_preserves_new_fields():
+    o = parse_file_options("sheet=Q1; cell-range=A1:D10; norender", IGNORABLE)
+    stripped = o._replace(norender=False)
+    assert stripped.sheet == "Q1"
+    assert stripped.cell_range == "A1:D10"
+    assert stripped.norender is False
+
+
 # ---------------------------------------------------------------------------
 # Parse-time column blanking via load_items_from_files
 # ---------------------------------------------------------------------------

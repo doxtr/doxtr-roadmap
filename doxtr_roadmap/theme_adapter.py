@@ -121,19 +121,56 @@ def _dict_diff(default: dict, actual: dict) -> dict:
     return diff
 
 
-def _get_dark_mode_context(config):
+def _get_dark_mode_context(config, *, force_dark: bool = False):
     """Guarded call to ``doxtr_pdf_theme_core.get_dark_mode_context``.
 
     This is the sole integration point used by ``_read_theme_core`` to
     determine whether dark mode is active and to retrieve the dark palette.
 
-    Returns the context dict (containing at least an ``"active"`` key) or
-    ``None`` when the helper is not available (older core, not installed).
-    On any ``Exception`` raised by the call the error is logged at DEBUG
-    level and ``None`` is returned, degrading to the light palette rather
-    than failing the whole Sphinx build.  Importing inside the function
-    ensures monkeypatching in tests is respected.
+    When *force_dark* is ``True`` (e.g. generating the dark variant in an
+    ``auto``-scheme EPUB build), resolves the dark palette via
+    ``doxtr_theme_core.resolve_theme_palettes`` (or ``get_dark_palette``) even
+    when global ``doxtr_dark_mode`` is inactive.
     """
+    if force_dark:
+        try:
+            from doxtr_theme_core import hex_dark_invert, resolve_theme_palettes
+
+            _, _, dark_pal, wcag_level, _, _ = resolve_theme_palettes(config)
+            if isinstance(dark_pal, dict) and dark_pal:
+                return {
+                    "active": True,
+                    "strategy": "invert",
+                    "palette": dark_pal,
+                    "page_color": dark_pal.get("page"),
+                    "text_color": dark_pal.get("text"),
+                    "wcag_level": wcag_level,
+                    "invert_color": hex_dark_invert,
+                }
+        except (ImportError, AttributeError, TypeError, ValueError):
+            logger.debug(
+                "[doxtr-roadmap] resolve_theme_palettes unavailable for force_dark",
+                exc_info=True,
+            )
+        try:
+            from doxtr_pdf_theme_core import get_dark_palette, hex_dark_invert
+
+            pal = get_dark_palette(config)
+            if isinstance(pal, dict) and pal:
+                return {
+                    "active": True,
+                    "strategy": "invert",
+                    "palette": pal,
+                    "page_color": pal.get("page"),
+                    "text_color": pal.get("text"),
+                    "invert_color": hex_dark_invert,
+                }
+        except (ImportError, AttributeError, TypeError, ValueError):
+            logger.debug(
+                "[doxtr-roadmap] get_dark_palette unavailable for force_dark",
+                exc_info=True,
+            )
+
     extensions = getattr(config, "extensions", None) or []
     use_universal_first = _UNIVERSAL_THEME_CORE_PACKAGE in extensions and (
         _THEME_CORE_PACKAGE not in extensions
@@ -163,7 +200,7 @@ def _get_dark_mode_context(config):
         return None
 
 
-def _read_theme_core(config) -> dict:
+def _read_theme_core(config, *, force_dark: bool = False) -> dict:
     """Extract style knobs from a loaded doxtr_pdf_theme_core config.
 
     Reads ``config.doxtr_semantic_palette`` and
@@ -211,7 +248,7 @@ def _read_theme_core(config) -> dict:
     # correct activation logic (dark mode on AND strategy 'invert'); in
     # 'passthrough' mode it reports inactive so light colours stay in use.
     # Fall back gracefully if the installed core predates the helper.
-    dark_ctx = _get_dark_mode_context(config)
+    dark_ctx = _get_dark_mode_context(config, force_dark=force_dark)
 
     dark_active = bool(dark_ctx and dark_ctx.get("active"))
     if dark_active:
@@ -294,7 +331,7 @@ def _read_theme_core(config) -> dict:
     return partial
 
 
-def get_effective_style(config) -> dict:
+def get_effective_style(config, *, force_dark: bool = False) -> dict:
     """Return the effective style knobs for the gantt generator.
 
     Merges (lowest to highest priority):
@@ -377,7 +414,7 @@ def get_effective_style(config) -> dict:
                 _THEME_CORE_PACKAGE,
             )
         else:
-            theme_partial = _read_theme_core(config)
+            theme_partial = _read_theme_core(config, force_dark=force_dark)
             effective = _deep_merge(effective, theme_partial)
 
     # Apply user-configured doxtr_roadmap_* values on top (highest priority)
@@ -446,10 +483,6 @@ def get_effective_style(config) -> dict:
         ("legend", "doxtr_roadmap_legend"),
         ("figure", "doxtr_roadmap_figure"),
         ("figure_caption", "doxtr_roadmap_figure_caption"),
-        ("period_calendars", "doxtr_roadmap_period_calendars"),
-        ("period_calendars_options", "doxtr_roadmap_period_calendars_options"),
-        ("period_resolver_hooks", "doxtr_roadmap_period_resolver_hooks"),
-        ("business_days", "doxtr_roadmap_business_days"),
         ("renderer", "doxtr_roadmap_renderer"),
         ("color_resolver", "doxtr_roadmap_color_resolver"),
         ("row_resolver", "doxtr_roadmap_row_resolver"),
@@ -458,6 +491,13 @@ def get_effective_style(config) -> dict:
         val = getattr(config, cfg_key, None)
         if val is not None:
             effective[simple_key] = val
+
+    from doxtr_data_core import get_merged_period_config
+    merged_period = get_merged_period_config(config, prefix="doxtr_roadmap_")
+    effective["period_calendars"] = merged_period["period_calendars"]
+    effective["period_calendars_options"] = merged_period["period_calendars_options"]
+    effective["period_resolver_hooks"] = merged_period["period_resolver_hooks"]
+    effective["business_days"] = merged_period["business_days"]
 
     # ----- Derive the undone (remaining) bar colour from the done colour -----
     # The undone colour is ALWAYS ``undone_brightness_delta`` percent lighter
@@ -479,7 +519,7 @@ def get_effective_style(config) -> dict:
     delta = effective.get("bar", {}).get("undone_brightness_delta", 0)
     if delta and not user_set_undone and not effective.get("renderer"):
         from .color_resolver import derive_undone_color
-        dark_ctx = _get_dark_mode_context(config)
+        dark_ctx = _get_dark_mode_context(config, force_dark=force_dark)
         dark_active = bool(dark_ctx and dark_ctx.get("active"))
         done_color = effective.get("bar", {}).get("done_color")
         derived = derive_undone_color(done_color, delta, dark_active)

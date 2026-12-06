@@ -1,9 +1,11 @@
-"""CSV parser for doxtr_roadmap.
+"""Tabular data parser for doxtr_roadmap.
 
-Loads roadmap items from a CSV file or an inline string, returns a structured
-list suitable for :func:`generator.generate_puml`.
+Loads roadmap items from files (CSV, TSV, XLSX, XLSM, ODS, FODS, and RST
+grid/simple/list tables), remote CSV/TSV URLs, or inline strings via
+:mod:`doxtr_data_core.readers`, returning a structured list suitable for
+:func:`generator.generate_puml`.
 
-CSV columns (canonical names):
+Canonical columns (matched case-insensitively):
     section, name, start, end, row_group, link, tags, color
 
 Two-pass subtask detection:
@@ -15,9 +17,7 @@ Multi-file combining:
     :func:`load_items_from_files` accepts an ordered iterable of file paths and
     chains all rows from every file into a **single** two-pass run so that
     sections with the same name merge across files and subtasks can reference
-    parent tasks defined in a different file.  Per-file CSV parsing (opening
-    independent DictReaders) would break cross-file subtask detection and
-    produce duplicate section entries for same-named sections.
+    parent tasks defined in a different file.
 """
 
 import csv
@@ -26,7 +26,17 @@ import itertools
 import datetime
 import warnings
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import Any, Mapping, NamedTuple, Optional
+from urllib.parse import urlparse
+
+from doxtr_data_core.model import TableModel, unmerge_table
+from doxtr_data_core.readers import (
+    detect_format_from_path,
+    load_table_from_file,
+    load_table_from_string,
+    parse_delimiter,
+    read_csv_url,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -107,23 +117,176 @@ class TaskItem(NamedTuple):
 # Public API
 # ---------------------------------------------------------------------------
 
-def load_items_from_files(paths, options=None) -> list:
-    """Load roadmap items from **multiple** CSV files, combining them as one.
+def _as_opt_dict(reader_options: Optional[Mapping[str, Any]]) -> dict:
+    return dict(reader_options) if reader_options is not None else {}
+
+
+def _pick_opt(opts: Any, attr: str, ropts: dict, ropt_key: str, default: Any = None) -> Any:
+    if opts is not None:
+        val = getattr(opts, attr, None)
+        if val is not None:
+            return val
+    val = ropts.get(ropt_key)
+    return default if val is None else val
+
+
+def _parse_header_override(
+    header: Any,
+    *,
+    delimiter: str = ",",
+    quotechar: str = '"',
+    escapechar: Optional[str] = None,
+    keepspace: bool = False,
+) -> Optional[list]:
+    """Normalise a ``header`` override (sequence or delimited string) into column names."""
+    if header is None:
+        return None
+    if isinstance(header, (list, tuple)):
+        return [str(h) if keepspace else str(h).strip() for h in header]
+    reader_kwargs: dict = {"delimiter": delimiter, "quotechar": quotechar}
+    if escapechar:
+        reader_kwargs["escapechar"] = escapechar
+    parsed = next(csv.reader(io.StringIO(str(header)), **reader_kwargs), [])
+    return [c if keepspace else c.strip() for c in parsed]
+
+
+def _cell_to_roadmap_str(cell: Any, col_name: str) -> str:
+    """Convert a :class:`~doxtr_data_core.model.Cell` into a roadmap string cell."""
+    val = getattr(cell, "value", None)
+    if col_name in ("start", "end"):
+        if isinstance(val, datetime.datetime):
+            return val.date().isoformat()
+        if isinstance(val, datetime.date):
+            return val.isoformat()
+    raw = getattr(cell, "raw", "")
+    return "" if raw is None else str(raw)
+
+
+def _table_model_to_row_dicts(
+    model: TableModel,
+    *,
+    unmerge_fill: str = "repeat",
+    header_override: Optional[list] = None,
+) -> list:
+    """Convert a :class:`TableModel` into normalised lowercase-keyed row dicts."""
+    if model.has_merges:
+        model = unmerge_table(model, unmerge_fill)
+
+    body_rows = list(model.rows)
+    if header_override is not None:
+        col_names = [str(h).strip().lower() for h in header_override]
+    elif model.headers:
+        col_names = [c.raw.strip().lower() for c in model.headers[-1].cells]
+    elif body_rows:
+        # Handle tables whose source parser produced no thead (e.g. bare two-level
+        # RST bullet lists or header_rows=0 without an explicit :header: override).
+        col_names = [c.raw.strip().lower() for c in body_rows[0].cells]
+        body_rows = body_rows[1:]
+    else:
+        return []
+
+    if not body_rows or not any(col_names):
+        return []
+
+    out_rows: list = []
+    for row in body_rows:
+        row_dict: dict = {}
+        for col_idx, col_name in enumerate(col_names):
+            if not col_name or col_idx >= len(row.cells):
+                continue
+            row_dict[col_name] = _cell_to_roadmap_str(row.cells[col_idx], col_name)
+        if not any(v.strip() for v in row_dict.values()):
+            continue
+        out_rows.append(row_dict)
+    return out_rows
+
+
+def _read_rows_from_file(
+    path,
+    *,
+    opts: Any = None,
+    reader_options: Optional[Mapping[str, Any]] = None,
+) -> list:
+    """Load one file (any supported format) and return normalised row dicts."""
+    ropts = _as_opt_dict(reader_options)
+    fmt = _pick_opt(opts, "format", ropts, "format", "auto")
+    sheet = _pick_opt(opts, "sheet", ropts, "sheet", None)
+    cell_range = _pick_opt(opts, "cell_range", ropts, "cell_range", None)
+    header_rows = _pick_opt(opts, "header_rows", ropts, "header_rows", None)
+    header = ropts.get("header")
+    evaluate_formulas = _pick_opt(
+        opts, "evaluate_formulas", ropts, "evaluate_formulas", True
+    )
+    encoding = _pick_opt(opts, "encoding", ropts, "encoding", "utf-8-sig")
+    delimiter = _pick_opt(opts, "delimiter", ropts, "delimiter", None)
+    quotechar = ropts.get("quotechar") or '"'
+    escapechar = ropts.get("escapechar") or None
+    keepspace = bool(ropts.get("keepspace", False))
+    unmerge_fill = _pick_opt(opts, "unmerge_fill", ropts, "unmerge_fill", "repeat")
+
+    eff_fmt = (
+        detect_format_from_path(path)
+        if fmt in ("auto", "", None)
+        else str(fmt).lower()
+    )
+    eff_header_rows = header_rows
+    if eff_header_rows is None and header is not None:
+        eff_header_rows = 0
+
+    try:
+        model = load_table_from_file(
+            path,
+            format=eff_fmt,
+            sheet=sheet,
+            cell_range=cell_range,
+            header_rows=eff_header_rows,
+            evaluate_formulas=evaluate_formulas,
+            encoding=encoding,
+            delimiter=delimiter,
+            quotechar=quotechar,
+            escapechar=escapechar,
+            keepspace=keepspace,
+            header=header,
+        )
+    except (OSError, csv.Error, ValueError):
+        raise
+    except Exception as exc:
+        raise ValueError(f"Could not read roadmap file {path}: {exc}") from exc
+
+    hdr_override = None
+    if header is not None:
+        if eff_fmt == "tsv" and delimiter is None:
+            hdr_delim = "\t"
+        elif delimiter is not None and eff_fmt in ("csv", "tsv"):
+            hdr_delim = parse_delimiter(delimiter, default=",")
+        else:
+            hdr_delim = ","
+        hdr_override = _parse_header_override(
+            header,
+            delimiter=hdr_delim,
+            quotechar=quotechar,
+            escapechar=escapechar,
+            keepspace=keepspace,
+        )
+
+    return _table_model_to_row_dicts(
+        model,
+        unmerge_fill=unmerge_fill,
+        header_override=hdr_override,
+    )
+
+
+def load_items_from_files(paths, options=None, *, reader_options=None) -> list:
+    """Load roadmap items from multiple files of any supported format, combining them as one.
+
+    Supports ``.csv``, ``.tsv``, ``.xlsx``, ``.xlsm``, ``.ods``, ``.fods``, and
+    ``.rst`` / ``.rsti`` (grid, simple, and list tables) via
+    :func:`doxtr_data_core.readers.load_table_from_file`.
 
     All files are treated as a single roadmap: sections with the same name
     merge, and subtask/row-group relationships work across file boundaries.
     This is achieved by chaining every file's rows into a single iterable and
-    passing it to :func:`_parse_rows` in one call — **not** by parsing each
-    file independently and concatenating the results (which would break
-    cross-file subtask detection and duplicate same-named sections).
-
-    Files are read in the order given in *paths*.  Within each file rows
-    appear in their source order.  Each file must have its own header row
-    (parsed by :class:`csv.DictReader`); the recognised columns are the same
-    for every file (``section``, ``name``, ``start``, ``end``, ``row_group``,
-    ``link``, ``tags``).  Optional columns may be omitted per-file
-    independently — :func:`_parse_rows` uses ``row.get(col, "")`` throughout.
-    Empty or header-only files contribute zero rows without raising.
+    passing it to :func:`_parse_rows` in one call.
 
     Per-file processing options
     ---------------------------
@@ -132,15 +295,13 @@ def load_items_from_files(paths, options=None) -> list:
     :class:`~doxtr_roadmap.file_options.FileOptions` describing per-file
     processing to apply **at parse time**, before rows are chained together:
 
-    - ``ignore_columns`` — every named column is blanked for that file's rows,
-      so downstream filtering, the link appendix, and rendering all see the
-      suppressed (empty) value.  Blanking ``row_group`` also drops the row
-      from same-row grouping; blanking ``tags`` makes ``:tags:`` / ``:query:``
-      see an empty tag set for those rows; blanking ``section`` flattens the
-      rows (they render without a section header and no longer parent
-      subtasks, since section-based subtask detection keys on that column).
-    - ``norender`` — the file's rows are parsed (so they remain available for
-      period-name resolution) but are **not** emitted into the diagram.
+    - ``ignore_columns`` — every named column is blanked for that file's rows.
+    - ``norender`` — the file's rows are parsed (so missing/malformed files still
+      surface errors and period lookups still see them when reloaded without
+      ``norender``) but are **not** emitted into the diagram.
+    - ``sheet``, ``cell_range``, ``format``, ``delimiter``, ``header_rows``,
+      ``encoding``, ``evaluate_formulas``, ``unmerge_fill`` — per-file reader
+      overrides layered on top of *reader_options*.
 
     Parameters
     ----------
@@ -151,6 +312,11 @@ def load_items_from_files(paths, options=None) -> list:
         :class:`~doxtr_roadmap.file_options.FileOptions` (or ``None`` entries),
         one per path.  When shorter than *paths* the remaining files get no
         options; when ``None`` no per-file processing is applied.
+    reader_options:
+        Optional mapping of directive-level reader defaults (``format``,
+        ``sheet``, ``cell_range``, ``evaluate_formulas``, ``header_rows``,
+        ``header``, ``delimiter``, ``quotechar``, ``escapechar``, ``keepspace``,
+        ``encoding``, ``unmerge_fill``).
 
     Returns
     -------
@@ -164,23 +330,15 @@ def load_items_from_files(paths, options=None) -> list:
     for idx, path in enumerate(paths):
         opts = opts_list[idx] if idx < len(opts_list) else None
         ignore_cols = getattr(opts, "ignore_columns", None) or frozenset()
-        # A norender file is parsed for period-lookup / documentation but must
-        # not contribute any rendered rows.  We simply skip chaining its rows.
+        rows = _read_rows_from_file(path, opts=opts, reader_options=reader_options)
+        # A norender file is read (so missing/corrupt files surface their
+        # error here), then skipped from rendered rows.
         if getattr(opts, "norender", False):
-            with open(path, newline="", encoding="utf-8") as fh:
-                # Still read it so a malformed file surfaces its error here,
-                # matching the behaviour of a rendered file.
-                list(csv.DictReader(fh))
             continue
-        with open(path, newline="", encoding="utf-8") as fh:
-            reader = csv.DictReader(fh)
-            # Materialise rows while the file is still open.
-            # csv.DictReader is lazy; yielding from it after close() would
-            # produce empty / corrupt data.
-            for row in reader:
-                if ignore_cols:
-                    row = _blank_columns(row, ignore_cols)
-                all_rows.append(row)
+        for row in rows:
+            if ignore_cols:
+                row = _blank_columns(row, ignore_cols)
+            all_rows.append(row)
     return _parse_rows(iter(all_rows))
 
 
@@ -194,7 +352,7 @@ def _blank_columns(row: dict, ignore_cols) -> dict:
     Parameters
     ----------
     row:
-        A single CSV row dict from :class:`csv.DictReader`.
+        A single normalised row dict.
     ignore_cols:
         Iterable of column names to blank.
 
@@ -205,35 +363,52 @@ def _blank_columns(row: dict, ignore_cols) -> dict:
     """
     out = dict(row)
     for col in ignore_cols:
-        out[col] = ""
+        out[str(col).strip().lower()] = ""
     return out
 
 
-def load_items_from_file(path) -> list:
-    """Load roadmap items from a CSV file on disk.
+def load_items_from_file(path, *, options=None, reader_options=None) -> list:
+    """Load roadmap items from a single file on disk (CSV, TSV, XLSX, XLSM, ODS, FODS, RST).
 
     Parameters
     ----------
     path:
-        :class:`pathlib.Path` or path string pointing to the CSV file.
+        :class:`pathlib.Path` or path string pointing to the data file.
+    options:
+        Optional :class:`~doxtr_roadmap.file_options.FileOptions`.
+    reader_options:
+        Optional mapping of reader defaults.
 
     Returns
     -------
     list
         Parsed sections list (see :func:`_parse_rows` for structure).
     """
-    return load_items_from_files([path])
+    opts_list = [options] if options is not None else None
+    return load_items_from_files([path], opts_list, reader_options=reader_options)
 
 
-def load_items_from_string(text: str) -> list:
-    """Load roadmap items from an inline CSV string.
-
-    The first non-blank line in *text* must be the header row.
+def load_items_from_string(
+    text: str,
+    *,
+    format: str = "auto",
+    delimiter: Optional[str] = None,
+    quotechar: str = '"',
+    escapechar: Optional[str] = None,
+    keepspace: bool = False,
+    header: Any = None,
+    header_rows: Optional[int] = None,
+    unmerge_fill: str = "repeat",
+) -> list:
+    """Load roadmap items from an inline string (CSV, TSV, or RST grid/simple/list table).
 
     Parameters
     ----------
     text:
-        CSV text with header as first line.
+        Inline tabular text.
+    format:
+        Explicit format (``"auto"``, ``"csv"``, ``"tsv"``, ``"rst"``,
+        ``"grid"``, ``"simple"``, ``"list"``).
 
     Returns
     -------
@@ -243,13 +418,113 @@ def load_items_from_string(text: str) -> list:
     Raises
     ------
     ValueError
-        If *text* is empty or contains no header.
+        If *text* is empty or cannot be parsed.
     """
-    text = text.strip()
-    if not text:
+    if not text or not text.strip():
         raise ValueError("Inline CSV content is empty; provide a header row.")
-    reader = csv.DictReader(io.StringIO(text))
-    return _parse_rows(reader)
+
+    cleaned = text.strip("\r\n")
+    eff_header_rows = header_rows
+    if eff_header_rows is None and header is not None:
+        eff_header_rows = 0
+
+    eff_delim = "," if delimiter is None else delimiter
+    model = load_table_from_string(
+        cleaned,
+        format=format,
+        header_rows=eff_header_rows,
+        delimiter=eff_delim,
+        quotechar=quotechar or '"',
+        escapechar=escapechar or None,
+        keepspace=bool(keepspace),
+        header=header,
+    )
+
+    hdr_override = None
+    if header is not None:
+        hdr_delim = (
+            "\t"
+            if (model.source_format == "tsv" and delimiter is None)
+            else (
+                parse_delimiter(eff_delim, default=",")
+                if model.source_format in ("csv", "tsv")
+                else ","
+            )
+        )
+        hdr_override = _parse_header_override(
+            header,
+            delimiter=hdr_delim,
+            quotechar=quotechar or '"',
+            escapechar=escapechar or None,
+            keepspace=bool(keepspace),
+        )
+
+    rows = _table_model_to_row_dicts(
+        model,
+        unmerge_fill=unmerge_fill,
+        header_override=hdr_override,
+    )
+    return _parse_rows(iter(rows))
+
+
+def load_items_from_url(
+    url: str,
+    *,
+    format: str = "auto",
+    encoding: str = "utf-8-sig",
+    delimiter: Optional[str] = None,
+    quotechar: str = '"',
+    escapechar: Optional[str] = None,
+    keepspace: bool = False,
+    header: Any = None,
+    header_rows: Optional[int] = None,
+    unmerge_fill: str = "repeat",
+    timeout: float = 10.0,
+) -> list:
+    """Fetch a remote CSV/TSV over HTTP(S) and parse into roadmap sections."""
+    fmt_lower = (format or "auto").lower()
+    if fmt_lower not in ("auto", "csv", "tsv"):
+        raise ValueError(
+            f":url: only supports CSV/TSV formats (got format={format!r})"
+        )
+    url_path = urlparse(url).path.lower()
+    default_delim = "\t" if (fmt_lower == "tsv" or url_path.endswith(".tsv")) else ","
+    eff_delim = parse_delimiter(delimiter, default=default_delim)
+    eff_header_rows = (0 if header is not None else 1) if header_rows is None else header_rows
+
+    try:
+        model = read_csv_url(
+            url,
+            encoding=encoding or "utf-8-sig",
+            delimiter=eff_delim,
+            quotechar=quotechar or '"',
+            escapechar=escapechar or None,
+            keepspace=bool(keepspace),
+            header=header,
+            header_rows=eff_header_rows,
+            timeout=timeout,
+        )
+    except (OSError, csv.Error, ValueError):
+        raise
+    except Exception as exc:
+        raise ValueError(f"Could not read roadmap URL {url}: {exc}") from exc
+
+    hdr_override = None
+    if header is not None:
+        hdr_override = _parse_header_override(
+            header,
+            delimiter=eff_delim,
+            quotechar=quotechar or '"',
+            escapechar=escapechar or None,
+            keepspace=bool(keepspace),
+        )
+
+    rows = _table_model_to_row_dicts(
+        model,
+        unmerge_fill=unmerge_fill,
+        header_override=hdr_override,
+    )
+    return _parse_rows(iter(rows))
 
 
 # ---------------------------------------------------------------------------
@@ -291,11 +566,11 @@ def _parse_rows(rows_iter) -> list:
         color_cell = (row.get("color") or "").strip()
 
         rows.append({
-            "first":  row.get("section", "").strip(),
-            "name":   row.get("name", "").strip(),
+            "first":  (row.get("section") or "").strip(),
+            "name":   (row.get("name") or "").strip(),
             "group":  group,
-            "start":  row.get("start", "").strip(),
-            "end":    row.get("end", "").strip(),
+            "start":  (row.get("start") or "").strip(),
+            "end":    (row.get("end") or "").strip(),
             "link":   link_cell,
             "tags":   tags_cell,
             "color":  color_cell,

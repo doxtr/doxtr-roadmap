@@ -10,7 +10,7 @@ __version__
     Package version string.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.1"
 
 import shlex
 import subprocess
@@ -399,6 +399,12 @@ def setup(app):
     )
 
     app.add_directive("roadmap", RoadmapDirective)
+
+    # Load shared doxtr-data-core configuration (periods, queries, tags, links).
+    try:
+        app.setup_extension("doxtr_data_core")
+    except Exception:  # pragma: no cover - defensive when running with mocked app
+        pass
 
     # Auto-load the optional theme-core integration (no-op when the package is
     # absent or the user opted out). Done during setup() — not a later hook —

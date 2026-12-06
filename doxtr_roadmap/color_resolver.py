@@ -456,7 +456,7 @@ class ColorResolver:
     # -- construction ------------------------------------------------------
 
     @classmethod
-    def from_config(cls, config, frame_delta):
+    def from_config(cls, config, frame_delta=30, *, force_dark: bool = False):
         """Build a resolver from a Sphinx config object.
 
         Reads the active semantic palette and dark-mode context via theme-core's
@@ -465,12 +465,18 @@ class ColorResolver:
         empty palette / identity inversion when theme-core is absent, so
         ``dd:`` expressions warn-and-fall-back while raw hex still works.
 
+        When *force_dark* is ``True``, forces resolution against the theme's
+        dark palette and ``hex_dark_invert`` even when global ``doxtr_dark_mode``
+        is inactive (used for paired dark diagrams in ``auto`` EPUB builds).
+
         Parameters
         ----------
         config:
             The Sphinx ``config`` object.
         frame_delta:
             Frame brightness delta in percent.
+        force_dark:
+            Force dark palette resolution regardless of active global mode.
 
         Returns
         -------
@@ -483,18 +489,47 @@ class ColorResolver:
         invert = lambda c: c  # noqa: E731
 
         if core is not None:
-            get_ctx = getattr(core, "get_dark_mode_context", None)
             ctx = None
-            if get_ctx is not None:
+            if force_dark:
                 try:
-                    ctx = get_ctx(config)
-                except Exception:
-                    logger.debug(
-                        "[doxtr-roadmap] get_dark_mode_context failed during "
-                        "colour resolver setup; using light palette",
-                        exc_info=True,
-                    )
+                    from doxtr_theme_core import resolve_theme_palettes
+
+                    _, _, dark_pal, _, _, _ = resolve_theme_palettes(config)
+                    if isinstance(dark_pal, dict) and dark_pal:
+                        ctx = {
+                            "active": True,
+                            "palette": dark_pal,
+                            "page_color": dark_pal.get("page"),
+                            "invert_color": getattr(core, "hex_dark_invert", None),
+                        }
+                except (ImportError, AttributeError, TypeError, ValueError):
                     ctx = None
+                if ctx is None:
+                    get_dark_pal = getattr(core, "get_dark_palette", None)
+                    if callable(get_dark_pal):
+                        try:
+                            dark_pal = get_dark_pal(config)
+                            if isinstance(dark_pal, dict) and dark_pal:
+                                ctx = {
+                                    "active": True,
+                                    "palette": dark_pal,
+                                    "page_color": dark_pal.get("page"),
+                                    "invert_color": getattr(core, "hex_dark_invert", None),
+                                }
+                        except Exception:
+                            ctx = None
+            if ctx is None:
+                get_ctx = getattr(core, "get_dark_mode_context", None)
+                if get_ctx is not None:
+                    try:
+                        ctx = get_ctx(config)
+                    except Exception:
+                        logger.debug(
+                            "[doxtr-roadmap] get_dark_mode_context failed during "
+                            "colour resolver setup; using light palette",
+                            exc_info=True,
+                        )
+                        ctx = None
             if ctx and ctx.get("active"):
                 dark_active = True
                 palette = ctx.get("palette") or {}

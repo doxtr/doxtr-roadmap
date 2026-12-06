@@ -147,7 +147,9 @@ def test_setup_invokes_autoload(monkeypatch):
         lambda name: object(),
     )
     doxtr_roadmap.setup(app)
-    app.setup_extension.assert_called_once_with(_THEME_CORE_PACKAGE)
+    app.setup_extension.assert_any_call("doxtr_data_core")
+    app.setup_extension.assert_any_call(_THEME_CORE_PACKAGE)
+    assert app.setup_extension.call_count == 2
 
 
 def test_default_config_has_autoload_theme_core():
