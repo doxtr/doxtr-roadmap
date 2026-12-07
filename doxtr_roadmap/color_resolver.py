@@ -5,7 +5,7 @@ A CSV ``color`` cell (after inheritance is resolved by
 
 * ``None`` — use the roadmap default colour (``bar.done_color``).
 * a raw ``#hex`` string — ``#RGB``, ``#RGBA``, ``#RRGGBB`` or ``#RRGGBBAA``.
-* a semantic ``dd:`` expression understood by ``doxtr_pdf_theme_core``
+* a semantic ``dd:`` expression understood by ``doxtr_pdf_layout_core``
   (e.g. ``dd:primary``, ``dd:#FFCC00:lighten:80``, ``dd:this:key``).
 
 This module turns those expressions into concrete hex strings and derives the
@@ -24,7 +24,7 @@ darkening it by a configurable delta (default 30%).  If the done colour is
 already so dark that darkening would have little effect it is lightened
 instead, and vice-versa, so the border always contrasts with the fill.
 
-All heavy lifting is delegated to ``doxtr_pdf_theme_core`` when present; the
+All heavy lifting is delegated to ``doxtr_pdf_layout_core`` when present; the
 module degrades gracefully (identity transforms, default colours) when it is
 not, so the extension keeps working without the theme installed.
 """
@@ -46,7 +46,7 @@ _LUMINANCE_MIDPOINT = 0.5
 #: terms of the actual headroom left in the chosen direction.
 _MIN_FRAME_DISTANCE = 24
 
-#: Error sentinel returned by ``doxtr_pdf_theme_core.utils.resolve_color`` when
+#: Error sentinel returned by ``doxtr_pdf_layout_core.utils.resolve_color`` when
 #: a ``dd:`` expression cannot be resolved (unknown palette key, unsupported
 #: cross-config reference, …).  We detect this exact value to fall back to the
 #: roadmap default colour rather than silently painting a bar bright red.  Kept
@@ -55,7 +55,7 @@ _THEME_CORE_ERROR_COLOR = "#ff0000"
 
 
 def _theme_core():
-    """Return ``doxtr_theme_core`` (preferred) or ``doxtr_pdf_theme_core``, or ``None``.
+    """Return ``doxtr_theme_core`` (preferred) or ``doxtr_pdf_layout_core``, or ``None``.
 
     Importing inside the function (rather than at module import time) keeps the
     optional dependency truly optional and lets tests monkeypatch the import.
@@ -66,7 +66,7 @@ def _theme_core():
     except ImportError:
         pass
     try:
-        import doxtr_pdf_theme_core as core
+        import doxtr_pdf_layout_core as core
     except ImportError:
         return None
     return core
@@ -120,7 +120,7 @@ def _parse_rgb(hex_color):
 def _adjust_brightness(hex_color: str, percentage: float):
     """Lighten (positive) or darken (negative) a hex colour by *percentage*.
 
-    Prefers ``doxtr_pdf_theme_core.utils.adjust_hex_brightness`` when the theme
+    Prefers ``doxtr_pdf_layout_core.utils.adjust_hex_brightness`` when the theme
     is installed (so results match the rest of the PDF), and otherwise falls
     back to an equivalent pure-Python implementation using :func:`_parse_rgb`.
     This keeps automatic frame / undone derivation working even when theme-core
@@ -152,7 +152,7 @@ def _adjust_brightness(hex_color: str, percentage: float):
             pass
         if adjust_hex_brightness is None:
             try:
-                from doxtr_pdf_theme_core.utils import adjust_hex_brightness
+                from doxtr_pdf_layout_core.utils import adjust_hex_brightness
             except ImportError:
                 adjust_hex_brightness = None
         if adjust_hex_brightness is not None:
@@ -200,7 +200,7 @@ def _merged_light_palette(config, core) -> dict:
     config:
         The Sphinx ``config`` object.
     core:
-        The ``doxtr_pdf_theme_core`` module.
+        The ``doxtr_pdf_layout_core`` module.
 
     Returns
     -------
@@ -220,7 +220,7 @@ def _merged_light_palette(config, core) -> dict:
             core_defaults = None
     if core_defaults is None:
         try:
-            from doxtr_pdf_theme_core.core_config import DOXTR_SEMANTIC_PALETTE
+            from doxtr_pdf_layout_core.core_config import DOXTR_SEMANTIC_PALETTE
             core_defaults = DOXTR_SEMANTIC_PALETTE
         except ImportError:
             core_defaults = getattr(core, "DOXTR_SEMANTIC_PALETTE", {}) or {}
@@ -237,7 +237,7 @@ def _merged_light_palette(config, core) -> dict:
 def _relative_luminance(hex_color: str) -> float:
     """Return the WCAG relative luminance (0..1) of a hex colour.
 
-    Prefers ``doxtr_pdf_theme_core.utils._get_luminance`` when the theme is
+    Prefers ``doxtr_pdf_layout_core.utils._get_luminance`` when the theme is
     installed, so the light/dark frame-direction decision at
     :data:`_LUMINANCE_MIDPOINT` stays aligned with the luminance curve the rest
     of the PDF uses.  Falls back to an equivalent local WCAG implementation
@@ -268,7 +268,7 @@ def _relative_luminance(hex_color: str) -> float:
             fn = None
         if fn is None:
             try:
-                from doxtr_pdf_theme_core import utils as _core_utils
+                from doxtr_pdf_layout_core import utils as _core_utils
                 fn = getattr(_core_utils, "_get_luminance", None)
             except ImportError:
                 fn = None
@@ -439,7 +439,7 @@ class ColorResolver:
     frame_delta:
         Frame brightness delta in percent (see :func:`derive_frame_color`).
     core:
-        The ``doxtr_pdf_theme_core`` module, or ``None`` when not installed.
+        The ``doxtr_pdf_layout_core`` module, or ``None`` when not installed.
     """
 
     def __init__(self, palette, page_bg, dark_active, invert, frame_delta, core):
@@ -578,7 +578,7 @@ class ColorResolver:
                 if not self._warned_no_core:
                     logger.warning(
                         "doxtr-roadmap: semantic colour '%s' requires "
-                        "doxtr_pdf_theme_core to be installed; falling back to "
+                        "doxtr_pdf_layout_core to be installed; falling back to "
                         "the default colour. Install the theme or use a #hex "
                         "colour instead.",
                         expr,
@@ -595,7 +595,7 @@ class ColorResolver:
     def _resolve_dd(self, expr):
         """Resolve a ``dd:`` expression via theme-core's colour engine.
 
-        Uses :func:`doxtr_pdf_theme_core.utils.resolve_color` with the active
+        Uses :func:`doxtr_pdf_layout_core.utils.resolve_color` with the active
         palette and page background.  The roadmap does not participate in
         theme-core's layered config staging, so the theme/core/user config
         dicts are passed empty — palette lookups (``dd:primary``) and inline
@@ -613,14 +613,14 @@ class ColorResolver:
             resolve_color = None
         if resolve_color is None:
             try:
-                from doxtr_pdf_theme_core.utils import resolve_color
+                from doxtr_pdf_layout_core.utils import resolve_color
             except ImportError:
                 resolve_color = None
         if resolve_color is None:
             if not self._warned_no_core:
                 logger.warning(
                     "doxtr-roadmap: semantic colour '%s' requires "
-                    "doxtr_theme_core or doxtr_pdf_theme_core to be installed; falling back to "
+                    "doxtr_theme_core or doxtr_pdf_layout_core to be installed; falling back to "
                     "the default colour.",
                     expr,
                 )

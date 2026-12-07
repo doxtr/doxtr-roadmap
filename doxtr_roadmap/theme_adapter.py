@@ -1,6 +1,6 @@
 """Theme-core adapter for doxtr_roadmap.
 
-Isolates all interaction with ``doxtr_pdf_theme_core``.  The extension operates
+Isolates all interaction with ``doxtr_pdf_layout_core``.  The extension operates
 correctly without theme-core installed; when theme-core is active its semantic
 palette and typography are mapped to roadmap style knobs.
 
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 # theme-core package.  The auto-load helper in ``__init__`` imports this
 # constant rather than repeating the literal, keeping the name in sync across
 # the load (``__init__``) and read/detect (this module) touch points.
-_THEME_CORE_PACKAGE = "doxtr_pdf_theme_core"
+_THEME_CORE_PACKAGE = "doxtr_pdf_layout_core"
 _UNIVERSAL_THEME_CORE_PACKAGE = "doxtr_theme_core"
 
 # Seed colour used when the dark-mode context provides no text_color and we
@@ -29,11 +29,11 @@ _UNIVERSAL_THEME_CORE_PACKAGE = "doxtr_theme_core"
 _DARK_LABEL_INVERT_SEED = "#000000"
 
 
-# Config attribute that doxtr_pdf_theme_core resolves in its ``config-inited``
+# Config attribute that doxtr_pdf_layout_core resolves in its ``config-inited``
 # hook. Its presence on the Sphinx config object is an unambiguous signal that
 # theme-core's ``setup()`` ran *and* fully initialised — even when theme-core
 # was pulled in transitively (e.g. as a dependency of another extension that
-# called ``app.setup_extension('doxtr_pdf_theme_core')``) and therefore never
+# called ``app.setup_extension('doxtr_pdf_layout_core')``) and therefore never
 # appears in the user's literal ``conf.py`` ``extensions`` list.
 #
 # This attribute is deliberately internal to theme-core (a *resolved* value,
@@ -44,12 +44,12 @@ _THEME_CORE_MARKER_ATTR = "doxtr_dark_mode_strategy_resolved"
 
 
 def _theme_core_loaded(config) -> bool:
-    """Return True when doxtr_pdf_theme_core is active for this build.
+    """Return True when doxtr_pdf_layout_core is active for this build.
 
-    Detection is deliberately broader than a simple ``"doxtr_pdf_theme_core"
+    Detection is deliberately broader than a simple ``"doxtr_pdf_layout_core"
     in config.extensions`` check, because Sphinx only lists *user-declared*
     extensions in ``config.extensions``. When another extension loads
-    theme-core transitively via ``app.setup_extension('doxtr_pdf_theme_core')``,
+    theme-core transitively via ``app.setup_extension('doxtr_pdf_layout_core')``,
     theme-core is fully initialised (its ``setup()`` and ``config-inited`` hook
     run, dark mode resolves) yet it never appears in ``config.extensions``.
     Previously that made roadmap's ``"auto"`` detection miss theme-core, so
@@ -60,7 +60,7 @@ def _theme_core_loaded(config) -> bool:
 
     Signals checked (any one is sufficient):
 
-    1. ``"doxtr_pdf_theme_core"`` is in ``config.extensions`` (explicit load).
+    1. ``"doxtr_pdf_layout_core"`` is in ``config.extensions`` (explicit load).
     2. :data:`_THEME_CORE_MARKER_ATTR` is present and set on ``config`` — proof
        that theme-core's ``config-inited`` hook ran (transitive or explicit
        load).
@@ -122,7 +122,7 @@ def _dict_diff(default: dict, actual: dict) -> dict:
 
 
 def _get_dark_mode_context(config, *, force_dark: bool = False):
-    """Guarded call to ``doxtr_pdf_theme_core.get_dark_mode_context``.
+    """Guarded call to ``doxtr_pdf_layout_core.get_dark_mode_context``.
 
     This is the sole integration point used by ``_read_theme_core`` to
     determine whether dark mode is active and to retrieve the dark palette.
@@ -153,7 +153,7 @@ def _get_dark_mode_context(config, *, force_dark: bool = False):
                 exc_info=True,
             )
         try:
-            from doxtr_pdf_theme_core import get_dark_palette, hex_dark_invert
+            from doxtr_pdf_layout_core import get_dark_palette, hex_dark_invert
 
             pal = get_dark_palette(config)
             if isinstance(pal, dict) and pal:
@@ -183,7 +183,7 @@ def _get_dark_mode_context(config, *, force_dark: bool = False):
             get_dark_mode_context = None
     if get_dark_mode_context is None:
         try:
-            from doxtr_pdf_theme_core import get_dark_mode_context
+            from doxtr_pdf_layout_core import get_dark_mode_context
         except ImportError:
             try:
                 from doxtr_theme_core import get_dark_mode_context
@@ -201,7 +201,7 @@ def _get_dark_mode_context(config, *, force_dark: bool = False):
 
 
 def _read_theme_core(config, *, force_dark: bool = False) -> dict:
-    """Extract style knobs from a loaded doxtr_pdf_theme_core config.
+    """Extract style knobs from a loaded doxtr_pdf_layout_core config.
 
     Reads ``config.doxtr_semantic_palette`` and
     ``config.doxtr_globals['light']`` and maps them to roadmap style keys.

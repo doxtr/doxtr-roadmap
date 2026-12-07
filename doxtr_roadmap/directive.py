@@ -139,7 +139,7 @@ def _mark_roadmap_dark_ready(sphinx_app, env, png_name, *, epub_skip: bool = Fal
     svg_name = Path(png_name).with_suffix(".svg").name
     if sphinx_app is not None:
         try:
-            from doxtr_pdf_theme_core import mark_image_dark_ready
+            from doxtr_pdf_layout_core import mark_image_dark_ready
         except ImportError:
             pass  # theme-core not installed — skip registration silently
         else:

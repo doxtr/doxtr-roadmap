@@ -1,4 +1,4 @@
-"""Tests for dark-mode integration with doxtr-pdf-theme-core.
+"""Tests for dark-mode integration with doxtr-pdf-layout-core.
 
 doxtr-roadmap generates its PlantUML source *inline*, so theme-core's ``_dark``
 file-swap cannot help it. Instead, the theme adapter reads theme-core's public
@@ -21,7 +21,7 @@ import datetime
 from unittest.mock import MagicMock
 
 import pytest
-import doxtr_pdf_theme_core as _dptc
+import doxtr_pdf_layout_core as _dptc
 
 from doxtr_roadmap import generator
 from doxtr_roadmap.config_defaults import DEFAULT_CONFIG
@@ -112,7 +112,7 @@ def test_read_theme_core_dark_uses_dark_palette(monkeypatch):
         active=True, palette=dark_palette, page="#242424", text="#DBDBDB",
     )
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context", lambda c: ctx, raising=False
+        "doxtr_pdf_layout_core.get_dark_mode_context", lambda c: ctx, raising=False
     )
     partial = theme_adapter._read_theme_core(config)
 
@@ -134,7 +134,7 @@ def test_read_theme_core_light_unchanged(monkeypatch):
     dark-only knobs are emitted (backward-compatible behaviour)."""
     config, ctx = _fake_config_with_dark_ctx(active=False)
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context", lambda c: ctx, raising=False
+        "doxtr_pdf_layout_core.get_dark_mode_context", lambda c: ctx, raising=False
     )
     partial = theme_adapter._read_theme_core(config)
 
@@ -149,7 +149,7 @@ def test_read_theme_core_light_unchanged(monkeypatch):
 def test_read_theme_core_helper_missing_falls_back(monkeypatch):
     """If the core does not expose get_dark_mode_context (older version), the
     adapter falls back to the light palette without raising."""
-    import doxtr_pdf_theme_core as core
+    import doxtr_pdf_layout_core as core
     # Simulate an older core lacking the helper.
     monkeypatch.delattr(core, "get_dark_mode_context", raising=False)
     config = MagicMock()
@@ -169,7 +169,7 @@ def test_read_theme_core_dark_font_size_still_parsed(monkeypatch):
         globals_light={"main_font_size": "14pt", "main_font": "Spectral"},
     )
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context", lambda c: ctx, raising=False
+        "doxtr_pdf_layout_core.get_dark_mode_context", lambda c: ctx, raising=False
     )
     partial = theme_adapter._read_theme_core(config)
     assert partial["fonts"]["task"]["size"] == 14
@@ -259,7 +259,7 @@ def test_end_to_end_dark_puml_has_dark_background(monkeypatch):
         active=True, palette=dark_palette, page="#242424", text="#DBDBDB",
     )
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context", lambda c: ctx, raising=False
+        "doxtr_pdf_layout_core.get_dark_mode_context", lambda c: ctx, raising=False
     )
     partial = theme_adapter._read_theme_core(config)
 
@@ -294,7 +294,7 @@ def _dark_config_via_get_effective_style():
     returns the *default* light bar dict even though the user set nothing.
     """
     config = MagicMock()
-    config.extensions = ["doxtr_pdf_theme_core"]
+    config.extensions = ["doxtr_pdf_layout_core"]
     config.doxtr_roadmap_use_theme_core = "auto"
     config.doxtr_semantic_palette = {"primary": "#183060", "secondary": "#78D8F0"}
     config.doxtr_globals = {"light": {}}
@@ -352,7 +352,7 @@ def test_registered_defaults_do_not_clobber_dark_theme(monkeypatch):
         "invert_color": lambda c: c,
     }
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context", lambda c: ctx, raising=False
+        "doxtr_pdf_layout_core.get_dark_mode_context", lambda c: ctx, raising=False
     )
     config = _dark_config_via_get_effective_style()
     eff = theme_adapter.get_effective_style(config)
@@ -370,7 +370,7 @@ def test_registered_defaults_do_not_clobber_dark_theme(monkeypatch):
     # This is the authoritative behaviour for the "undone always darker than
     # done in dark mode" rule.
     from doxtr_roadmap.color_resolver import derive_undone_color
-    from doxtr_pdf_theme_core.utils import _get_luminance
+    from doxtr_pdf_layout_core.utils import _get_luminance
     expected_undone = derive_undone_color("#AABBDE", 88.7, dark_mode=True)
     assert eff["bar"]["undone_color"] == expected_undone
     # And it must actually be dark (much lower luminance than the done bar).
@@ -387,7 +387,7 @@ def test_genuine_user_bar_override_still_wins(monkeypatch):
         "invert_color": lambda c: c,
     }
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context", lambda c: ctx, raising=False
+        "doxtr_pdf_layout_core.get_dark_mode_context", lambda c: ctx, raising=False
     )
     config = _dark_config_via_get_effective_style()
     # User genuinely overrides the done colour in conf.py.
@@ -460,7 +460,7 @@ def test_title_color_via_creole():
 @pytest.mark.skipif(
     not hasattr(_dptc, "hex_dark_invert")
     or not hasattr(_dptc, "get_dark_mode_context"),
-    reason="requires doxtr-pdf-theme-core with hex_dark_invert and "
+    reason="requires doxtr-pdf-layout-core with hex_dark_invert and "
     "get_dark_mode_context (>=1.1.9)",
 )
 def test_dark_undone_and_foreground_with_real_invert(monkeypatch):
@@ -468,7 +468,7 @@ def test_dark_undone_and_foreground_with_real_invert(monkeypatch):
     the dark path must set foreground_color, a dark undone bar, and a title
     colour so timeline headers, milestone labels, in-bar labels and the title
     are all legible on the dark page."""
-    import doxtr_pdf_theme_core as core
+    import doxtr_pdf_layout_core as core
 
     config = MagicMock()
     config.doxtr_dark_mode = True
@@ -489,7 +489,7 @@ def test_dark_undone_and_foreground_with_real_invert(monkeypatch):
     assert undone != "#FFF3E0"
     assert undone.lower() == core.hex_dark_invert("#FFF3E0").lower()
     # The dark undone must actually be dark (low luminance).
-    from doxtr_pdf_theme_core.utils import _get_luminance
+    from doxtr_pdf_layout_core.utils import _get_luminance
     assert _get_luminance(undone) < 0.3
 
 
@@ -509,7 +509,7 @@ def test_read_theme_core_dark_invert_fallback_for_text_color(monkeypatch):
     )
     ctx["invert_color"] = invert_fn
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context", lambda c: ctx, raising=False
+        "doxtr_pdf_layout_core.get_dark_mode_context", lambda c: ctx, raising=False
     )
     partial = theme_adapter._read_theme_core(config)
     # label_color = None or invert("#000000") = "#DBDBDB"
@@ -531,7 +531,7 @@ def test_read_theme_core_dark_frame_color_set_to_text_color(monkeypatch):
         text="#DBDBDB",
     )
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context", lambda c: ctx, raising=False
+        "doxtr_pdf_layout_core.get_dark_mode_context", lambda c: ctx, raising=False
     )
     partial = theme_adapter._read_theme_core(config)
     assert partial["bar"]["frame_color"] == "#DBDBDB"  # text_color wins
@@ -546,7 +546,7 @@ def test_read_theme_core_dark_frame_color_falls_back_to_primary(monkeypatch):
         text=None,
     )
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context", lambda c: ctx, raising=False
+        "doxtr_pdf_layout_core.get_dark_mode_context", lambda c: ctx, raising=False
     )
     partial = theme_adapter._read_theme_core(config)
     assert partial["bar"]["frame_color"] == "#E8E8E8"  # falls back to primary
@@ -564,7 +564,7 @@ def test_read_theme_core_separator_sans_font(monkeypatch):
         globals_light={"sans_font": "SomeSans"},
     )
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context", lambda c: ctx, raising=False
+        "doxtr_pdf_layout_core.get_dark_mode_context", lambda c: ctx, raising=False
     )
     partial = theme_adapter._read_theme_core(config)
     assert partial["fonts"]["separator"]["name"] == "SomeSans"
@@ -577,7 +577,7 @@ def test_read_theme_core_separator_sans_font(monkeypatch):
 
 @pytest.mark.skipif(
     not hasattr(_dptc, "get_dark_mode_context"),
-    reason="requires doxtr-pdf-theme-core >= 1.1.9",
+    reason="requires doxtr-pdf-layout-core >= 0.1.0",
 )
 def test_real_get_dark_mode_context_returns_dict_with_active():
     """Real get_dark_mode_context returns a dict-like with an 'active' key."""
@@ -609,12 +609,12 @@ _COMMON_NONE_ATTRS = (
 def test_effective_style_use_theme_core_string_true(monkeypatch):
     """use_theme_core='true' (string) enables theme-core integration."""
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context",
+        "doxtr_pdf_layout_core.get_dark_mode_context",
         lambda c: {"active": False},
         raising=False,
     )
     config = MagicMock()
-    config.extensions = ["doxtr_pdf_theme_core"]
+    config.extensions = ["doxtr_pdf_layout_core"]
     config.doxtr_roadmap_use_theme_core = "true"
     config.doxtr_semantic_palette = {"primary": "#AABBCC", "secondary": "#112233"}
     config.doxtr_globals = {"light": {}}
@@ -628,7 +628,7 @@ def test_effective_style_use_theme_core_string_true(monkeypatch):
 def test_effective_style_use_theme_core_string_false():
     """use_theme_core='false' (string) disables theme-core integration."""
     config = MagicMock()
-    config.extensions = ["doxtr_pdf_theme_core"]
+    config.extensions = ["doxtr_pdf_layout_core"]
     config.doxtr_roadmap_use_theme_core = "false"
     config.doxtr_semantic_palette = {"primary": "#AABBCC"}
     config.doxtr_globals = {"light": {}}
@@ -688,7 +688,7 @@ def test_epub_auto_emits_dual_light_and_dark_plantuml_nodes(tmp_path):
     from doxtr_roadmap.directive import RoadmapDirective
 
     config = SimpleNamespace(
-        extensions=["doxtr_theme_core", "doxtr_epub_theme_core"],
+        extensions=["doxtr_theme_core", "doxtr_epub_layout_core"],
         doxtr_theme_brand=None,
         doxtr_color_scheme="auto",
         doxtr_dark_mode=False,

@@ -12,7 +12,7 @@ from doxtr_roadmap.color_resolver import (
 
 # theme-core is an optional dependency; most resolution tests need it.
 core = color_resolver._theme_core()
-requires_core = pytest.mark.skipif(core is None, reason="doxtr_pdf_theme_core not installed")
+requires_core = pytest.mark.skipif(core is None, reason="doxtr_pdf_layout_core not installed")
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +221,7 @@ class _FakeConfig:
 @requires_core
 def test_merged_light_palette_includes_core_defaults():
     """Core palette keys (e.g. 'primary') resolve even without user overrides."""
-    from doxtr_pdf_theme_core.core_config import DOXTR_SEMANTIC_PALETTE
+    from doxtr_pdf_layout_core.core_config import DOXTR_SEMANTIC_PALETTE
     cfg = _FakeConfig(doxtr_semantic_palette={})  # user set nothing
     palette = color_resolver._merged_light_palette(cfg, core)
     assert palette.get("primary") == DOXTR_SEMANTIC_PALETTE["primary"]
@@ -244,7 +244,7 @@ def test_merged_light_palette_strips_dark_subkey():
 @requires_core
 def test_from_config_light_resolves_core_primary():
     """A resolver built from a bare config resolves dd:primary via core defaults."""
-    from doxtr_pdf_theme_core.core_config import DOXTR_SEMANTIC_PALETTE
+    from doxtr_pdf_layout_core.core_config import DOXTR_SEMANTIC_PALETTE
     cfg = _FakeConfig(doxtr_semantic_palette={})
     r = ColorResolver.from_config(cfg, frame_delta=30)
     done, _frame = r.resolve("dd:primary", "#FF8C00", None)
@@ -355,7 +355,7 @@ def test_merged_light_palette_theme_tier_merge():
     real_import = builtins.__import__
 
     def _blocked_import(name, *a, **k):
-        if name == "doxtr_pdf_theme_core.core_config":
+        if name == "doxtr_pdf_layout_core.core_config":
             raise ImportError("blocked for test")
         return real_import(name, *a, **k)
 
@@ -381,7 +381,7 @@ def test_merged_light_palette_no_core_defaults():
     real_import = builtins.__import__
 
     def _blocked_import(name, *a, **k):
-        if name == "doxtr_pdf_theme_core.core_config":
+        if name == "doxtr_pdf_layout_core.core_config":
             raise ImportError("blocked")
         return real_import(name, *a, **k)
 

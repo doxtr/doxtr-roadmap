@@ -2444,7 +2444,7 @@ def test_mark_image_dark_ready_called_with_exact_filename(tmp_path, monkeypatch)
         calls.append(fname)
 
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.mark_image_dark_ready", _fake_mark, raising=False
+        "doxtr_pdf_layout_core.mark_image_dark_ready", _fake_mark, raising=False
     )
 
     rst = textwrap.dedent("""\
@@ -2472,7 +2472,7 @@ def test_mark_image_dark_ready_absent_does_not_raise(tmp_path, monkeypatch):
     """When mark_image_dark_ready is absent from theme-core (delattr),
     the directive runs without raising any exception."""
     try:
-        import doxtr_pdf_theme_core as _core
+        import doxtr_pdf_layout_core as _core
         monkeypatch.delattr(_core, "mark_image_dark_ready", raising=False)
     except ImportError:
         pass  # theme-core not installed at all — equivalent scenario
@@ -2504,7 +2504,7 @@ def test_mark_image_dark_ready_exactly_one_per_directive(tmp_path, monkeypatch):
         calls.append(fname)
 
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.mark_image_dark_ready", _fake_mark, raising=False
+        "doxtr_pdf_layout_core.mark_image_dark_ready", _fake_mark, raising=False
     )
 
     rst = textwrap.dedent("""\

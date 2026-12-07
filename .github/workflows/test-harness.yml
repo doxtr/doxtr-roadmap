@@ -34,11 +34,12 @@ jobs:
             -w /workspaces/docs \
             doxtr/reactor:latest \
             bash -c '
-              # Install doxtr-roadmap with dev extras; if doxtr-pdf-theme-core
+              # Install doxtr-roadmap with dev extras; if doxtr-pdf-layout-core
               # is unavailable on PyPI the install continues without it — the
               # harness skips theme-core cases gracefully.
+              pip uninstall -y doxtr-html-theme-core doxtr-pdf-theme-core doxtr-epub-theme-core doxtr-html-theme-aubergine doxtr-pdf-theme-aubergine doxtr-epub-theme-aubergine 2>/dev/null || true
               pip install -e /workspaces/docs[dev] 2>/dev/null || pip install -e /workspaces/docs &&
-              pip install sphinxcontrib-plantuml "doxtr-pdf-theme-core>=1.1.9" --upgrade &&
+              pip install sphinxcontrib-plantuml "doxtr-theme-core>=0.6.1" "doxtr-pdf-layout-core>=0.1.0" --upgrade &&
               cd test_harness &&
               python test_runner.py
             '
@@ -50,8 +51,9 @@ jobs:
             -w /workspaces/docs \
             doxtr/reactor:latest \
             bash -c '
+              pip uninstall -y doxtr-html-theme-core doxtr-pdf-theme-core doxtr-epub-theme-core doxtr-html-theme-aubergine doxtr-pdf-theme-aubergine doxtr-epub-theme-aubergine 2>/dev/null || true
               pip install -e /workspaces/docs[dev] 2>/dev/null || pip install -e /workspaces/docs &&
-              pip install pytest sphinxcontrib-plantuml "doxtr-pdf-theme-core>=1.1.9" --upgrade &&
+              pip install pytest sphinxcontrib-plantuml "doxtr-theme-core>=0.6.1" "doxtr-pdf-layout-core>=0.1.0" --upgrade &&
               python -m pytest tests/ -v --tb=short
             '
 

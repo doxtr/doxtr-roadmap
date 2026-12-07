@@ -10,7 +10,7 @@ __version__
     Package version string.
 """
 
-__version__ = "0.4.2"
+__version__ = "0.4.3"
 
 import shlex
 import subprocess
@@ -31,12 +31,12 @@ from .theme_adapter import _THEME_CORE_PACKAGE, _UNIVERSAL_THEME_CORE_PACKAGE
 
 
 def _autoload_theme_core(app):
-    """Auto-load ``doxtr_pdf_theme_core`` when it is installed.
+    """Auto-load ``doxtr_pdf_layout_core`` when it is installed.
 
-    doxtr-roadmap integrates with ``doxtr_pdf_theme_core`` (semantic palette,
+    doxtr-roadmap integrates with ``doxtr_pdf_layout_core`` (semantic palette,
     typography, dark-mode colours) but the integration is *optional*: the
     extension works fully without theme-core installed.  Historically a user
-    had to add ``doxtr_pdf_theme_core`` to their ``conf.py`` ``extensions``
+    had to add ``doxtr_pdf_layout_core`` to their ``conf.py`` ``extensions``
     list by hand to activate the integration.  This helper removes that manual
     step: when the package is importable it is loaded automatically via
     :meth:`sphinx.application.Sphinx.setup_extension` (a documented no-op if the
@@ -266,7 +266,7 @@ def setup(app):
     that the installed PlantUML meets the minimum version requirement.
 
     When ``doxtr_roadmap_autoload_theme_core`` is enabled (the default) and
-    ``doxtr_pdf_theme_core`` is importable, this also auto-loads theme-core via
+    ``doxtr_pdf_layout_core`` is importable, this also auto-loads theme-core via
     :meth:`app.setup_extension` so the palette / dark-mode integration works
     without the user adding theme-core to ``conf.py`` ``extensions`` by hand.
     See :func:`_autoload_theme_core`.

@@ -1,4 +1,4 @@
-"""Unit tests for the automatic loading of ``doxtr_pdf_theme_core``.
+"""Unit tests for the automatic loading of ``doxtr_pdf_layout_core``.
 
 doxtr-roadmap loads theme-core automatically at ``setup()`` time when the
 package is importable, unless the user opts out via

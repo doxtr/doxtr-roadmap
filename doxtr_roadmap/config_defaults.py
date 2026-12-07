@@ -96,7 +96,7 @@ DEFAULT_CONFIG = {
     "closed": {"background_color": None},
 
     # ----- Theme-core auto-loading ------------------------------------
-    # When True (default) doxtr_roadmap loads ``doxtr_pdf_theme_core``
+    # When True (default) doxtr_roadmap loads ``doxtr_pdf_layout_core``
     # automatically at setup() time via ``app.setup_extension`` *if* the
     # package is importable, so users no longer have to add it to their
     # conf.py ``extensions`` list to get the palette / dark-mode integration.
@@ -108,7 +108,7 @@ DEFAULT_CONFIG = {
     "autoload_theme_core": True,
 
     # ----- Theme-core integration -------------------------------------
-    # "auto"  → active iff doxtr_pdf_theme_core is loaded for this build
+    # "auto"  → active iff doxtr_pdf_layout_core is loaded for this build
     #            (either listed in config.extensions OR pulled in transitively
     #            by another extension via app.setup_extension(); detected via
     #            theme_adapter._theme_core_loaded).

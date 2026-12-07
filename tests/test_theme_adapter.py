@@ -52,7 +52,7 @@ def test_use_theme_core_false_ignores_palette():
     cfg = _make_config(
         doxtr_roadmap_use_theme_core=False,
         doxtr_semantic_palette={"primary": "#AABBCC"},
-        extensions=["doxtr_pdf_theme_core"],
+        extensions=["doxtr_pdf_layout_core"],
     )
     style = get_effective_style(cfg)
     # palette should be ignored
@@ -79,7 +79,7 @@ def test_use_theme_core_auto_active():
         doxtr_roadmap_use_theme_core="auto",
         doxtr_semantic_palette={"primary": "#112233"},
         doxtr_globals={"light": {}},
-        extensions=["doxtr_pdf_theme_core"],
+        extensions=["doxtr_pdf_layout_core"],
     )
     style = get_effective_style(cfg)
     assert style["bar"]["done_color"] == "#112233"
@@ -90,7 +90,7 @@ def test_primary_maps_to_done_color():
         doxtr_roadmap_use_theme_core="auto",
         doxtr_semantic_palette={"primary": "#FACADE"},
         doxtr_globals={"light": {}},
-        extensions=["doxtr_pdf_theme_core"],
+        extensions=["doxtr_pdf_layout_core"],
     )
     style = get_effective_style(cfg)
     assert style["bar"]["done_color"] == "#FACADE"
@@ -101,7 +101,7 @@ def test_secondary_maps_to_today_color():
         doxtr_roadmap_use_theme_core="auto",
         doxtr_semantic_palette={"secondary": "#DECAF0"},
         doxtr_globals={"light": {}},
-        extensions=["doxtr_pdf_theme_core"],
+        extensions=["doxtr_pdf_layout_core"],
     )
     style = get_effective_style(cfg)
     assert style["today"]["color"] == "#DECAF0"
@@ -112,7 +112,7 @@ def test_main_font_maps_to_task_font():
         doxtr_roadmap_use_theme_core="auto",
         doxtr_semantic_palette={},
         doxtr_globals={"light": {"main_font": "Roboto"}},
-        extensions=["doxtr_pdf_theme_core"],
+        extensions=["doxtr_pdf_layout_core"],
     )
     style = get_effective_style(cfg)
     assert style["fonts"]["task"]["name"] == "Roboto"
@@ -127,7 +127,7 @@ def test_user_bar_override_wins():
         doxtr_roadmap_use_theme_core="auto",
         doxtr_semantic_palette={"primary": "#112233"},
         doxtr_globals={"light": {}},
-        extensions=["doxtr_pdf_theme_core"],
+        extensions=["doxtr_pdf_layout_core"],
         doxtr_roadmap_bar={"done_color": "#AABBCC", "undone_color": "#FFF", "frame_color": None},
     )
     style = get_effective_style(cfg)
@@ -141,7 +141,7 @@ def test_missing_palette_key_graceful():
         doxtr_roadmap_use_theme_core="auto",
         doxtr_semantic_palette={"secondary": "#AABBCC"},
         doxtr_globals={"light": {}},
-        extensions=["doxtr_pdf_theme_core"],
+        extensions=["doxtr_pdf_layout_core"],
     )
     style = get_effective_style(cfg)
     assert style["bar"]["done_color"] == DEFAULT_CONFIG["bar"]["done_color"]
@@ -302,7 +302,7 @@ def test_effective_style_figure_caption_none_when_not_set():
 # ---------------------------------------------------------------------------
 # Transitive theme-core detection
 # ---------------------------------------------------------------------------
-# When another extension pulls in doxtr_pdf_theme_core via
+# When another extension pulls in doxtr_pdf_layout_core via
 # app.setup_extension(...), theme-core is fully initialised (its config-inited
 # hook sets doxtr_dark_mode_strategy_resolved) but it is NOT listed in
 # config.extensions. The adapter must still detect it under "auto" so users no
@@ -324,7 +324,7 @@ class _PlainConfig:
 
 
 def test_theme_core_loaded_explicit_extension():
-    cfg = _PlainConfig(extensions=["doxtr_pdf_theme_core"])
+    cfg = _PlainConfig(extensions=["doxtr_pdf_layout_core"])
     assert _theme_core_loaded(cfg) is True
 
 
@@ -365,7 +365,7 @@ def test_auto_active_via_transitive_marker(monkeypatch):
     # Light mode: force get_dark_mode_context inactive so the light
     # doxtr_semantic_palette path is exercised deterministically.
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context",
+        "doxtr_pdf_layout_core.get_dark_mode_context",
         lambda c: {"active": False, "palette": None, "page_color": None,
                    "text_color": None, "invert_color": lambda x: x},
         raising=False,
@@ -401,7 +401,7 @@ def test_use_true_no_warning_with_transitive_marker(caplog, monkeypatch):
     warning, palette applied."""
     import logging
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context",
+        "doxtr_pdf_layout_core.get_dark_mode_context",
         lambda c: {"active": False, "palette": None, "page_color": None,
                    "text_color": None, "invert_color": lambda x: x},
         raising=False,
@@ -426,14 +426,14 @@ def test_use_true_no_warning_with_transitive_marker(caplog, monkeypatch):
 def test_undone_derived_light_mode_default(monkeypatch):
     """With no dark mode, undone is derived lighter than the default done."""
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context",
+        "doxtr_pdf_layout_core.get_dark_mode_context",
         lambda c: {"active": False, "palette": None, "page_color": None,
                    "text_color": None, "invert_color": lambda x: x},
         raising=False,
     )
     cfg = _make_config(extensions=[])
     style = get_effective_style(cfg)
-    from doxtr_pdf_theme_core.utils import _get_luminance
+    from doxtr_pdf_layout_core.utils import _get_luminance
     done = style["bar"]["done_color"]
     undone = style["bar"]["undone_color"]
     assert _get_luminance(undone) > _get_luminance(done)
@@ -441,7 +441,7 @@ def test_undone_derived_light_mode_default(monkeypatch):
 
 def test_undone_derived_from_custom_done(monkeypatch):
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context",
+        "doxtr_pdf_layout_core.get_dark_mode_context",
         lambda c: {"active": False, "palette": None, "page_color": None,
                    "text_color": None, "invert_color": lambda x: x},
         raising=False,
@@ -460,7 +460,7 @@ def test_undone_derived_from_custom_done(monkeypatch):
 def test_undone_user_override_wins(monkeypatch):
     """An explicit undone_color override is never replaced by derivation."""
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context",
+        "doxtr_pdf_layout_core.get_dark_mode_context",
         lambda c: {"active": False, "palette": None, "page_color": None,
                    "text_color": None, "invert_color": lambda x: x},
         raising=False,
@@ -476,7 +476,7 @@ def test_undone_user_override_wins(monkeypatch):
 def test_undone_delta_zero_disables_derivation(monkeypatch):
     """Setting undone_brightness_delta=0 keeps the literal undone_color."""
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context",
+        "doxtr_pdf_layout_core.get_dark_mode_context",
         lambda c: {"active": False, "palette": None, "page_color": None,
                    "text_color": None, "invert_color": lambda x: x},
         raising=False,
@@ -496,7 +496,7 @@ def test_undone_delta_zero_disables_derivation(monkeypatch):
 def test_undone_derivation_skipped_for_custom_renderer(monkeypatch):
     """A custom renderer receives the raw undone_color (built-in derivation off)."""
     monkeypatch.setattr(
-        "doxtr_pdf_theme_core.get_dark_mode_context",
+        "doxtr_pdf_layout_core.get_dark_mode_context",
         lambda c: {"active": False, "palette": None, "page_color": None,
                    "text_color": None, "invert_color": lambda x: x},
         raising=False,

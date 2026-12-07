@@ -28,9 +28,9 @@ extensions = [
 ]
 ```
 
-`doxtr_roadmap` loads the optional `doxtr_pdf_theme_core` integration
+`doxtr_roadmap` loads the optional `doxtr_pdf_layout_core` integration
 automatically when that package is installed — you do **not** need to add
-`doxtr_pdf_theme_core` to `extensions` yourself. When theme-core is not
+`doxtr_pdf_layout_core` to `extensions` yourself. When theme-core is not
 installed the extension works exactly the same, just without the palette /
 dark-mode integration. To opt out of the auto-load, set
 `doxtr_roadmap_autoload_theme_core = False` (see [Theme-core
@@ -138,7 +138,7 @@ required; every other column is optional and may be omitted entirely:
 | `row_group` | no       | Tasks sharing this non-empty value render on one Gantt row |
 | `link`      | no       | Plain URL or `:xlink:\`id\`` role expression |
 | `tags`      | no       | Comma-separated tag list |
-| `color`     | no       | Bar *done* (fill) colour: a semantic `doxtr_pdf_theme_core` expression (`dd:primary`, `dd:#FFCC00:lighten:80`) or a `#hex` value (`#123456`, `#4567896F` with alpha). Blank inherits (see [Task colours](#task-colours)); `default` resets to the roadmap default. A contrasting frame is derived automatically |
+| `color`     | no       | Bar *done* (fill) colour: a semantic `doxtr_pdf_layout_core` expression (`dd:primary`, `dd:#FFCC00:lighten:80`) or a `#hex` value (`#123456`, `#4567896F` with alpha). Blank inherits (see [Task colours](#task-colours)); `default` resets to the roadmap default. A contrasting frame is derived automatically |
 
 ### Subtasks
 
@@ -153,7 +153,7 @@ nest to arbitrary depth (sub-sub-…tasks).
 An optional `color` column sets a bar's *done* (fill) colour directly from the
 CSV. Values may be:
 
-- a **semantic** `doxtr_pdf_theme_core` expression — `dd:primary`,
+- a **semantic** `doxtr_pdf_layout_core` expression — `dd:primary`,
   `dd:secondary`, `dd:#FFCC00:lighten:80`, etc. — resolved against the active
   light/dark palette; or
 - a **hex** colour: `#123456`, or `#4567896F` (with alpha).
@@ -176,7 +176,7 @@ automatically (see [`frame_brightness_delta`](#configuration)), and the
 **Dark mode:** semantic `dd:` colours resolve against the dark palette, and raw
 hex colours are soft-inverted, so bars stay legible on the dark page.
 
-**Without theme-core:** `dd:` expressions require `doxtr_pdf_theme_core`; when
+**Without theme-core:** `dd:` expressions require `doxtr_pdf_layout_core`; when
 it is not installed a `dd:` colour warns once and falls back to the default
 colour. Raw `#hex` colours work with or without theme-core.
 
@@ -642,7 +642,7 @@ doxtr_roadmap_allowed_tags = {
 }
 doxtr_roadmap_allowed_tag_patterns = {}
 
-# Theme-core auto-loading (default True). When doxtr_pdf_theme_core is
+# Theme-core auto-loading (default True). When doxtr_pdf_layout_core is
 # installed it is loaded automatically so its palette / dark-mode integration
 # activates without listing it in `extensions`. Set to False to opt out (a
 # child theme with its own rendering, or a build that must not pull in
@@ -653,9 +653,9 @@ doxtr_roadmap_autoload_theme_core = True
 
 ### Theme-core integration
 
-When `doxtr_pdf_theme_core` is installed, the roadmap extension **loads it
+When `doxtr_pdf_layout_core` is installed, the roadmap extension **loads it
 automatically** (via `app.setup_extension`) and reads its semantic palette and
-typography — you do not need to add `doxtr_pdf_theme_core` to `extensions` in
+typography — you do not need to add `doxtr_pdf_layout_core` to `extensions` in
 your `conf.py`:
 
 ```python
@@ -914,7 +914,7 @@ per-directive `:caption:`.
 - The **LaTeX/PDF builder** emits `\begin{figure}...\caption{...}\end{figure}`
   for every captioned roadmap, which feeds into `\listoffigures` automatically
   when your LaTeX preamble includes it.
-- If `doxtr_pdf_theme_core` is in use, its `doxtr_globals` `show_list_of_figures`
+- If `doxtr_pdf_layout_core` is in use, its `doxtr_globals` `show_list_of_figures`
   key controls whether `\listoffigures` is emitted in the generated PDF.
 
 ## Link appendix
