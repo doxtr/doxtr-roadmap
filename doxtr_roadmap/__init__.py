@@ -10,7 +10,7 @@ __version__
     Package version string.
 """
 
-__version__ = "0.4.3"
+__version__ = "0.5.0"
 
 import shlex
 import subprocess
@@ -352,6 +352,10 @@ def setup(app):
                          cfg["html_format"], "env", types=(str, type(None)))
     app.add_config_value("doxtr_roadmap_latex_format",
                          cfg["latex_format"], "env", types=(str, type(None)))
+    app.add_config_value("doxtr_roadmap_confluence_format",
+                         cfg["confluence_format"], "env", types=(str, type(None)))
+    app.add_config_value("doxtr_roadmap_confluence_plantuml_macro",
+                         cfg["confluence_plantuml_macro"], "env", types=(str, type(None)))
 
     # Link-appendix config values
     app.add_config_value("doxtr_roadmap_link_appendix",
@@ -399,6 +403,13 @@ def setup(app):
     )
 
     app.add_directive("roadmap", RoadmapDirective)
+
+    try:
+        from .confluence import RoadmapConfluencePostTransform
+
+        app.add_post_transform(RoadmapConfluencePostTransform)
+    except Exception:  # pragma: no cover - defensive when running with mocked app
+        pass
 
     # Load shared doxtr-data-core configuration (periods, queries, tags, links).
     try:

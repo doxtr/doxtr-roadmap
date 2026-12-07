@@ -250,6 +250,8 @@ DEFAULT_CONFIG = {
     #   "eps", "pdf", "eps_pdf", "svg_pdf", "png", "tikz".
     "html_format": None,
     "latex_format": None,
+    "confluence_format": "auto",
+    "confluence_plantuml_macro": None,
 
     # ----- Link appendix --------------------------------------------------
     # Render task links as real docutils nodes appended after the chart image.

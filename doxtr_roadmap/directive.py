@@ -382,6 +382,20 @@ def _evaluate_formulas_validator(argument):
     )
 
 
+def _confluence_format_validator(argument):
+    """Validator for the :confluence-format: directive option."""
+    if argument is None or argument.strip() == "":
+        raise ValueError(":confluence-format: requires a value")
+    val = argument.strip().lower()
+    valid = ("auto", "macro", "plantuml", "source", "svg", "png")
+    if val not in valid:
+        raise ValueError(
+            f":confluence-format: value must be one of {', '.join(valid)} "
+            f"(got {argument!r})"
+        )
+    return val
+
+
 def _html_format_validator(argument):
     """Validator for the :html-format: directive option.
 
@@ -662,6 +676,7 @@ class RoadmapDirective(Directive):
         "width":                       directives.length_or_percentage_or_unitless,
         "html-format":                 _html_format_validator,
         "latex-format":                _latex_format_validator,
+        "confluence-format":           _confluence_format_validator,
         "link-appendix":               _link_appendix_validator,
         "link-appendix-title":         directives.unchanged,
         "legend":                      _legend_validator,
@@ -711,6 +726,8 @@ class RoadmapDirective(Directive):
             effective_config["html_format"] = self.options["html-format"]
         if "latex-format" in self.options:
             effective_config["latex_format"] = self.options["latex-format"]
+        if "confluence-format" in self.options:
+            effective_config["confluence_format"] = self.options["confluence-format"]
         if "link-appendix" in self.options:
             effective_config["link_appendix"] = self.options["link-appendix"]
         if "link-appendix-title" in self.options:
@@ -743,6 +760,9 @@ class RoadmapDirective(Directive):
         latex_fmt = effective_config.get("latex_format")
         if latex_fmt:
             node["latex_format"] = latex_fmt
+        conf_fmt = effective_config.get("confluence_format")
+        if conf_fmt:
+            node["doxtr_roadmap_confluence_format"] = conf_fmt
 
         return node, png_name
 
