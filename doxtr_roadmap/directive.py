@@ -152,6 +152,19 @@ def _mark_roadmap_dark_ready(sphinx_app, env, png_name, *, epub_skip: bool = Fal
                     png_name,
                     exc_info=True,
                 )
+        if not epub_skip:
+            try:
+                from doxtr_theme_core import mark_image_native_handled
+
+                mark_image_native_handled(sphinx_app, png_name, svg_name)
+            except ImportError:
+                pass
+            except Exception:
+                logger.debug(
+                    "[doxtr-roadmap] mark_image_native_handled(%r) failed",
+                    png_name,
+                    exc_info=True,
+                )
     if epub_skip and env is not None:
         skip_set = getattr(env, "_doxtr_epub_image_skip", None)
         if not isinstance(skip_set, set):
@@ -741,6 +754,7 @@ class RoadmapDirective(Directive):
         import sphinxcontrib.plantuml as scp
 
         node = scp.plantuml(self.block_text, uml=puml_string)
+        node["_doxtr_image_themed"] = True
         node["alt"] = title
         relfn = env.doc2path(env.docname, base=None)
         node["incdir"] = os.path.dirname(relfn)
@@ -1182,19 +1196,30 @@ class RoadmapDirective(Directive):
         is_dark_forced = raw_scheme == "dark" or bool(
             getattr(env.config, "doxtr_dark_mode", False)
         )
-        epub_auto_dual = (
-            bname.lower().startswith("epub")
-            and hasattr(env.config, "doxtr_epub_dark_images")
-            and bool(getattr(env.config, "doxtr_epub_dark_images", True))
-            and raw_scheme == "auto"
-            and not is_dark_forced
-            and _theme_core_loaded(env.config)
-        )
+        try:
+            from doxtr_theme_core import should_emit_dual_theme_images
+        except ImportError:
+            should_emit_dual_theme_images = None
 
-        if epub_auto_dual:
+        if should_emit_dual_theme_images is not None:
+            auto_dual = (
+                should_emit_dual_theme_images(_builder, env.config)
+                and _theme_core_loaded(env.config)
+            )
+        else:
+            auto_dual = (
+                bname.lower().startswith("epub")
+                and hasattr(env.config, "doxtr_epub_dark_images")
+                and bool(getattr(env.config, "doxtr_epub_dark_images", True))
+                and raw_scheme == "auto"
+                and not is_dark_forced
+                and _theme_core_loaded(env.config)
+            )
+
+        if auto_dual:
             effective_config_dark = get_effective_style(env.config, force_dark=True)
             self._apply_directive_style_overrides(effective_config_dark)
-            if not effective_config_dark.get("html_format"):
+            if bname.lower().startswith("epub") and not effective_config_dark.get("html_format"):
                 effective_config_dark["html_format"] = "svg_img"
             frame_delta_dark = effective_config_dark.get("bar", {}).get(
                 "frame_brightness_delta", 30
@@ -1232,8 +1257,15 @@ class RoadmapDirective(Directive):
             _mark_roadmap_dark_ready(sphinx_app, env, _dark_pair_png_name, epub_skip=True)
             diagram_nodes = [node, dark_node]
         else:
-            # ---- 8a. Dark mode: mark our generated PNG as already-dark-themed ----
+            # ---- 8a. Dark/single mode: mark generated PNG/SVG as natively themed ----
             _mark_roadmap_dark_ready(sphinx_app, env, _diagram_png_name, epub_skip=False)
+            if bname.lower().startswith(("html", "epub")) or bfmt.lower() == "html":
+                classes = node.get("classes")
+                if classes is None:
+                    classes = []
+                    node["classes"] = classes
+                if "doxtr-no-dark" not in classes:
+                    classes.append("doxtr-no-dark")
             diagram_nodes = [node]
 
         # ---- 8b. Optionally wrap in a figure node ----

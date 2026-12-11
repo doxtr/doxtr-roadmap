@@ -120,8 +120,10 @@ def test_read_theme_core_dark_uses_dark_palette(monkeypatch):
     assert partial["bar"]["done_color"] == "#E8E8E8"
     # Today colour from dark secondary.
     assert partial["today"]["color"] == "#B388FF"
-    # Dark diagram background = dark page colour.
-    assert partial["diagram_background_color"] == "#242424"
+    # Transparent background by default; solid dark page color when disabled.
+    assert partial["diagram_background_color"] == "transparent"
+    config.doxtr_image_transparent = False
+    assert theme_adapter._read_theme_core(config)["diagram_background_color"] == "#242424"
     # Readable label colour applied to task / separator / timeline fonts.
     assert partial["fonts"]["task"]["color"] == "#DBDBDB"
     assert partial["fonts"]["separator"]["color"] == "#DBDBDB"
@@ -140,7 +142,7 @@ def test_read_theme_core_light_unchanged(monkeypatch):
 
     assert partial["bar"]["done_color"] == "#183060"   # light primary
     assert partial["today"]["color"] == "#78D8F0"      # light secondary
-    assert "diagram_background_color" not in partial
+    assert partial["diagram_background_color"] == "transparent"
     assert "color" not in partial["fonts"]["task"]
     assert "month" not in partial["fonts"]
     assert "year" not in partial["fonts"]
@@ -157,7 +159,9 @@ def test_read_theme_core_helper_missing_falls_back(monkeypatch):
     config.doxtr_globals = {"light": {}}
     partial = theme_adapter._read_theme_core(config)
     assert partial["bar"]["done_color"] == "#183060"
-    assert "diagram_background_color" not in partial
+    assert partial["diagram_background_color"] == "transparent"
+    config.doxtr_image_transparent = False
+    assert "diagram_background_color" not in theme_adapter._read_theme_core(config)
 
 
 def test_read_theme_core_dark_font_size_still_parsed(monkeypatch):
@@ -200,7 +204,9 @@ def test_effective_style_default_diagram_bg_none():
     ):
         setattr(config, attr, None)
     style = theme_adapter.get_effective_style(config)
-    assert style["diagram_background_color"] is None
+    assert style["diagram_background_color"] == "transparent"
+    config.doxtr_image_transparent = False
+    assert theme_adapter.get_effective_style(config)["diagram_background_color"] is None
 
 
 def test_effective_style_user_diagram_bg_override():
@@ -277,7 +283,13 @@ def test_end_to_end_dark_puml_has_dark_background(monkeypatch):
     out = generator.generate_puml(
         _items_one_task(), effective, project_start=datetime.date(2026, 1, 1)
     )
-    assert "BackGroundColor #242424" in out       # dark diagram background
+    assert "BackGroundColor transparent" in out     # default transparent diagram bg
+    config.doxtr_image_transparent = False
+    partial_opaque = theme_adapter._read_theme_core(config)
+    out_opaque = generator.generate_puml(
+        _items_one_task(), _deep_merge(effective, partial_opaque), project_start=datetime.date(2026, 1, 1)
+    )
+    assert "BackGroundColor #242424" in out_opaque  # dark page background when opaque
     assert "#E8E8E8" in out                        # dark done-bar colour
     assert "today is colored in #B388FF" in out    # dark today marker
 
@@ -360,7 +372,10 @@ def test_registered_defaults_do_not_clobber_dark_theme(monkeypatch):
     # Dark theme values must survive the (default-valued) user merge.
     assert eff["bar"]["done_color"] == "#AABBDE"      # NOT the light #FF8C00
     assert eff["today"]["color"] == "#165B6C"         # NOT the light #E53935
-    assert eff["diagram_background_color"] == "#242424"
+    assert eff["diagram_background_color"] == "transparent"
+    config.doxtr_image_transparent = False
+    assert theme_adapter.get_effective_style(config)["diagram_background_color"] == "#242424"
+    config.doxtr_image_transparent = True
     assert eff["foreground_color"] == "#DBDBDB"       # root FontColor/LineColor
     assert eff["fonts"]["task"]["color"] == "#DBDBDB"
     assert eff["fonts"]["title"]["color"] == "#DBDBDB"
@@ -663,11 +678,14 @@ def test_effective_style_and_color_resolver_force_dark_in_auto_mode():
     dark_style = theme_adapter.get_effective_style(config, force_dark=True)
 
     assert light_style["bar"]["done_color"] == "#5B21B6"
-    assert light_style["diagram_background_color"] is None
+    assert light_style["diagram_background_color"] == "transparent"
 
     assert dark_style["bar"]["done_color"] == "#C4B5FD"
-    assert dark_style["diagram_background_color"] == "#111015"
+    assert dark_style["diagram_background_color"] == "transparent"
     assert dark_style["foreground_color"] == "#F3F1F8"
+    config.doxtr_image_transparent = False
+    assert theme_adapter.get_effective_style(config, force_dark=True)["diagram_background_color"] == "#111015"
+    config.doxtr_image_transparent = True
     assert dark_style["bar"]["undone_color"] == derive_undone_color("#C4B5FD", 88.7, dark_mode=True)
 
     resolver_dark = ColorResolver.from_config(config, force_dark=True)
@@ -743,13 +761,83 @@ def test_epub_auto_emits_dual_light_and_dark_plantuml_nodes(tmp_path):
     assert "doxtr-img-dark" in dark_node["classes"]
     assert light_node.get("html_format") == "svg_img"
     assert dark_node.get("html_format") == "svg_img"
-    assert "BackGroundColor #111015" not in light_node["uml"]
-    assert "BackGroundColor #111015" in dark_node["uml"]
+    assert "BackGroundColor transparent" in light_node["uml"]
+    assert "BackGroundColor transparent" in dark_node["uml"]
+    assert light_node.get("_doxtr_image_themed") is True
+    assert dark_node.get("_doxtr_image_themed") is True
 
     skip_set = getattr(env, "_doxtr_epub_image_skip", set())
     assert len(skip_set) == 4
     assert sum(1 for name in skip_set if name.startswith("plantuml-") and name.endswith(".png")) == 2
     assert sum(1 for name in skip_set if name.startswith("plantuml-") and name.endswith(".svg")) == 2
+
+
+def test_html_auto_emits_dual_transparent_plantuml_nodes_inside_single_figure(tmp_path):
+    """In HTML auto mode with layout core, RoadmapDirective emits dual nodes wrapped in one figure."""
+    from types import SimpleNamespace
+    from docutils import nodes as docutils_nodes
+    from docutils.parsers.rst import Parser
+    from docutils.utils import new_document
+    from docutils.frontend import OptionParser
+    import sphinxcontrib.plantuml as scp
+    from doxtr_roadmap.directive import RoadmapDirective
+
+    config = SimpleNamespace(
+        extensions=["doxtr_theme_core", "doxtr_html_layout_core"],
+        doxtr_theme_brand=None,
+        doxtr_color_scheme="auto",
+        doxtr_dark_mode=False,
+        doxtr_html_dark_images=True,
+        doxtr_image_reference_bg="#FAF7F0",
+        doxtr_image_reference_bg_dark="#101820",
+        doxtr_semantic_palette={
+            "primary": "#5B21B6",
+            "dark": {"primary": "#C4B5FD", "page": "#111015", "text": "#F3F1F8"},
+        },
+        doxtr_dark_semantic_palette={},
+        doxtr_globals={"light": {}},
+        doxtr_roadmap_use_theme_core="auto",
+        doxtr_roadmap_figure=True,
+    )
+    app = SimpleNamespace(builder=SimpleNamespace(name="html", format="html"), config=config)
+    env = SimpleNamespace(
+        config=config,
+        app=app,
+        srcdir=str(tmp_path),
+        docname="roadmap_html",
+        doc2path=lambda dn, base=None: "roadmap_html.rst",
+    )
+    doc = new_document("roadmap_html.rst", OptionParser(components=(Parser,)).get_default_values())
+    doc.settings.env = env
+    state = MagicMock()
+    state.document = doc
+    state.nested_parse = MagicMock()
+    state.inline_text = MagicMock(return_value=([docutils_nodes.Text("HTML Roadmap")], []))
+
+    directive = RoadmapDirective(
+        name="roadmap",
+        arguments=[],
+        options={"caption": "HTML Roadmap"},
+        content=["Section, Task A, 2026-01-01, 2026-02-01"],
+        lineno=1,
+        content_offset=0,
+        block_text=".. roadmap::",
+        state=state,
+        state_machine=MagicMock(),
+    )
+    directive.add_name = MagicMock()
+    out_nodes = directive.run()
+    assert len(out_nodes) == 1
+    fig = out_nodes[0]
+    assert isinstance(fig, docutils_nodes.figure)
+    puml_nodes = [c for c in fig.children if isinstance(c, scp.plantuml)]
+    assert len(puml_nodes) == 2
+    assert "doxtr-img-light" in puml_nodes[0]["classes"]
+    assert "doxtr-img-dark" in puml_nodes[1]["classes"]
+    assert puml_nodes[0].get("_doxtr_image_themed") is True
+    assert puml_nodes[1].get("_doxtr_image_themed") is True
+    assert "BackGroundColor transparent" in puml_nodes[0]["uml"]
+    assert "BackGroundColor transparent" in puml_nodes[1]["uml"]
 
 
 def test_epub_respects_explicit_html_format_png_override(tmp_path):

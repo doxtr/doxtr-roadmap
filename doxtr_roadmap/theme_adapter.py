@@ -121,6 +121,14 @@ def _dict_diff(default: dict, actual: dict) -> dict:
     return diff
 
 
+def _is_transparent_enabled(config) -> bool:
+    """Return True unless ``doxtr_image_transparent`` is explicitly False."""
+    raw = getattr(config, "doxtr_image_transparent", None)
+    if isinstance(raw, bool):
+        return raw
+    return True
+
+
 def _get_dark_mode_context(config, *, force_dark: bool = False):
     """Guarded call to ``doxtr_pdf_layout_core.get_dark_mode_context``.
 
@@ -288,45 +296,59 @@ def _read_theme_core(config, *, force_dark: bool = False) -> dict:
     if sans_font:
         partial["fonts"]["separator"]["name"] = sans_font
 
-    # --- Dark-mode-only knobs --------------------------------------------
+    # --- Dark-mode / WCAG contrast / transparency knobs --------------------
+    transparent = _is_transparent_enabled(config)
+    if transparent:
+        partial["diagram_background_color"] = "transparent"
+    elif dark_active and page_color:
+        partial["diagram_background_color"] = page_color
+
+    # Optional WCAG derivation via doxtr_theme_core for dark & custom light ref bgs
+    img_ctx = None
+    ref_light = getattr(config, "doxtr_image_reference_bg", None)
+    ref_dark = getattr(config, "doxtr_image_reference_bg_dark", None)
+    has_explicit_light_bg = isinstance(ref_light, str) and bool(ref_light.strip())
+    has_explicit_dark_bg = isinstance(ref_dark, str) and bool(ref_dark.strip())
+    if dark_active or has_explicit_light_bg:
+        try:
+            from doxtr_theme_core import resolve_image_theme_contexts
+
+            light_img_ctx, dark_img_ctx = resolve_image_theme_contexts(config)
+            img_ctx = dark_img_ctx if dark_active else light_img_ctx
+        except Exception:
+            img_ctx = None
+
     if dark_active:
-        # Dark diagram background so the Gantt matches the dark PDF page.
-        if page_color:
-            partial["diagram_background_color"] = page_color
+        if has_explicit_dark_bg and img_ctx is not None:
+            text_color = img_ctx.text
+            page_color = img_ctx.reference_bg
+            if not transparent and page_color:
+                partial["diagram_background_color"] = page_color
         # Give the frame a subtle light border so bars read on dark bg.
         if primary:
             partial["bar"].setdefault("frame_color", text_color or primary)
         # Invert the "undone" (remaining-work) bar background so the light task
-        # label rendered on top of it stays legible. The default undone colour
-        # is a light cream (#FFF3E0); left unchanged it would be light-on-light
-        # with the dark-mode label colour. Soft-invert the effective default to
-        # a dark shade. A genuine user override in doxtr_roadmap_bar still wins
-        # via the _dict_diff merge in get_effective_style.
+        # label rendered on top of it stays legible.
         _default_undone = DEFAULT_CONFIG["bar"].get("undone_color")
         if _default_undone:
             _dark_undone = invert(_default_undone)
             if _dark_undone:
                 partial["bar"]["undone_color"] = _dark_undone
-        # Readable light font colour for task labels, section separators and
-        # the month/year timeline. Derive from the body text colour when
-        # available; otherwise soft-invert black to the standard off-white.
-        # _DARK_LABEL_INVERT_SEED is #000000 (black): theme-core's
-        # hex_dark_invert maps black → the standard off-white label colour
-        # (e.g. #DBDBDB), giving a legible default when text_color is absent.
-        label_color = text_color or invert(_DARK_LABEL_INVERT_SEED)
+        label_color = text_color or (img_ctx.text if img_ctx is not None else None) or invert(_DARK_LABEL_INVERT_SEED)
         if label_color:
-            # Root-level foreground: fixes the timeline header (year/month) and
-            # milestone labels, which PlantUML renders in the diagram's default
-            # (black) colour regardless of the timeline.*/milestone selectors.
             partial["foreground_color"] = label_color
             partial["fonts"]["task"]["color"] = label_color
             partial["fonts"]["separator"]["color"] = label_color
             partial["fonts"]["month"] = {"color": label_color}
             partial["fonts"]["year"] = {"color": label_color}
-            # Title colour is applied via inline creole (the ganttDiagram
-            # title style selector is ignored by PlantUML), so set it on the
-            # title font spec which _creole_title consumes.
             partial["fonts"].setdefault("title", {})["color"] = label_color
+    elif has_explicit_light_bg and img_ctx is not None and img_ctx.reference_bg.upper() != "#FFFFFF":
+        partial["foreground_color"] = img_ctx.text
+        partial["fonts"]["task"]["color"] = img_ctx.text
+        partial["fonts"]["separator"]["color"] = img_ctx.text
+        partial["fonts"]["month"] = {"color": img_ctx.text}
+        partial["fonts"]["year"] = {"color": img_ctx.text}
+        partial["fonts"].setdefault("title", {})["color"] = img_ctx.text
 
     return partial
 
@@ -416,6 +438,8 @@ def get_effective_style(config, *, force_dark: bool = False) -> dict:
         else:
             theme_partial = _read_theme_core(config, force_dark=force_dark)
             effective = _deep_merge(effective, theme_partial)
+    elif _is_transparent_enabled(config) and effective.get("diagram_background_color") is None:
+        effective["diagram_background_color"] = "transparent"
 
     # Apply user-configured doxtr_roadmap_* values on top (highest priority)
     def _attr(name, fallback):
